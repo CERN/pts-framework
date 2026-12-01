@@ -171,8 +171,8 @@ class ReportReady:
 
     Sent by CORE when the Report answers ReportGenerated. Both paths are
     absolute strings: `report_path` is the HTML file, `report_dir` the run
-    folder holding it and the CSV - what a frontend's "open report folder"
-    control opens.
+    folder holding it and the CSV. The GUI's Report button opens
+    `report_path`, its Folder button `report_dir`.
     """
 
     report_path: str

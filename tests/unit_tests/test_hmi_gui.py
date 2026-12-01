@@ -381,6 +381,53 @@ def a_nested_recipe_loaded():
     )
 
 
+def test_step_numbers_follow_the_call_tree():
+    from pypts.hmi.gui.step_table import step_numbers
+
+    assert step_numbers([0, 0, 1, 1, 2, 1, 0]) == ["1", "2", "2.1", "2.2", "2.2.1", "2.3", "3"]
+    assert step_numbers([0, 1, 2, 0]) == ["1", "1.1", "1.1.1", "2"]
+    assert step_numbers([]) == []
+
+
+def test_the_step_table_numbers_rows_by_sequence(gui):
+    """Top-level rows count 1, 2, 3 whatever is folded inside; a group's rows are 2.1, 2.2."""
+    instance, _outbox, inbox = gui
+    inbox.send(a_nested_recipe_loaded())
+    instance.poll_core()
+    table = instance.step_table.table
+
+    numbers = [table.verticalHeaderItem(row).text() for row in range(table.rowCount())]
+
+    assert numbers == ["1", "2", "2.1", "2.2", "3"]
+
+
+def test_fold_all_and_unfold_all_sit_right_of_the_tabs_and_act_on_every_group(gui):
+    """Greyed with no recipe; a recipe opens folded; the buttons fold and unfold it all."""
+    instance, _outbox, inbox = gui
+    window = instance.window
+    table = instance.step_table.table
+    assert window.fold_all_button.isEnabled() is False
+    assert window.unfold_all_button.isEnabled() is False
+
+    inbox.send(a_nested_recipe_loaded())
+    instance.poll_core()
+
+    assert window.fold_all_button.isEnabled() is True
+    assert table.isRowHidden(2) is True, "a recipe still opens folded"
+
+    window.unfold_all_button.click()
+    assert [table.isRowHidden(row) for row in range(5)] == [False] * 5
+
+    window.fold_all_button.click()
+    assert table.isRowHidden(2) is True
+    assert table.isRowHidden(3) is True
+
+    layout = window.view_tabs.parentWidget().layout().itemAt(0).layout()
+    order = [layout.indexOf(window.view_tabs), layout.indexOf(window.fold_all_button)]
+    assert order[0] < order[1]
+    assert layout.indexOf(window.fold_all_button) < layout.indexOf(window.unfold_all_button)
+
+
 def finished(step, result=ResultType.PASS):
     return StepFinished(
         outcome=StepOutcome(step_id=step.step_id, step_name=step.step_name, result=result)
@@ -404,6 +451,80 @@ def test_the_progress_bar_is_hidden_until_a_recipe_is_loaded(gui):
 
     assert not progress.isHidden()
     assert progress.label.text() == "0 / 2 (0 %)"
+
+
+def test_the_progress_bar_sits_over_the_right_hand_pane(gui):
+    """Above the center content, in the same pane - not in the recipe label's row."""
+    instance, _outbox, _inbox = gui
+    progress = instance.window.run_progress
+    right_pane = instance.center.parentWidget()
+
+    assert progress.parentWidget() is right_pane
+    layout = right_pane.layout()
+    assert layout.indexOf(progress) < layout.indexOf(instance.center)
+
+
+def test_the_log_folds_away_to_its_header_and_comes_back(gui):
+    from pypts.hmi.gui.center_view import LOG_PIN_TOOLTIP, LOG_UNPIN_TOOLTIP
+
+    instance, _outbox, _inbox = gui
+    center = instance.center
+    pin = center.log_collapse_button
+    assert center.is_log_collapsed() is False
+    assert pin.text() == "", "an icon only"
+    assert pin.icon().isNull() is False
+    assert pin.toolTip() == LOG_PIN_TOOLTIP
+
+    pin.click()
+
+    assert center.is_log_collapsed() is True
+    assert pin.isChecked() is True
+    assert pin.toolTip() == LOG_UNPIN_TOOLTIP
+    assert pin.isHidden() is False, "the way back stays"
+
+    pin.click()
+
+    assert center.is_log_collapsed() is False
+    assert pin.isChecked() is False
+    assert pin.toolTip() == LOG_PIN_TOOLTIP
+
+
+def test_a_pinned_log_drops_to_the_bottom_of_the_pane(qapp):
+    """The picture area takes the room the log had, not a gap; unpinning gives it back."""
+    from pypts.hmi.gui.center_view import CenterContent
+
+    center = CenterContent()
+    center.resize(500, 700)
+    center.show()
+    qapp.processEvents()
+    sizes_before = center.log_splitter.sizes()
+
+    center.log_collapse_button.click()
+    qapp.processEvents()
+
+    header_height = center.log_section.height()
+    assert header_height < 60, "only the header row is left"
+    assert center.log_section.geometry().bottom() >= center.height() - 2
+    gap = center.log_splitter.handleWidth() + 2
+    assert center.interaction.height() >= center.height() - header_height - gap
+
+    center.log_collapse_button.click()
+    qapp.processEvents()
+
+    assert center.log_splitter.sizes() == sizes_before
+    center.close()
+
+
+def test_the_log_boundary_can_be_dragged(gui):
+    """A vertical splitter between the picture area and the log section."""
+    from PySide6.QtCore import Qt
+
+    instance, _outbox, _inbox = gui
+    splitter = instance.center.log_splitter
+
+    assert splitter.orientation() == Qt.Orientation.Vertical
+    assert splitter.widget(0) is instance.center.interaction
+    assert splitter.widget(1) is instance.center.log_section
 
 
 def test_the_progress_bar_counts_nested_steps_but_not_call_rows(gui):
@@ -524,6 +645,7 @@ def test_every_toolbar_button_has_a_small_label_and_report_sits_beside_stop(gui)
         top.pause_button,
         top.stop_button,
         top.report_button,
+        top.report_folder_button,
     )
 
     assert [button.text() for button in buttons] == [
@@ -534,12 +656,14 @@ def test_every_toolbar_button_has_a_small_label_and_report_sits_beside_stop(gui)
         "Pause",
         "Stop",
         "Report",
+        "Folder",
     ]
     for button in buttons:
         assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
     in_bar = [action for action in top.actions() if top.widgetForAction(action) is not None]
     widgets = [top.widgetForAction(action) for action in in_bar]
     assert widgets.index(top.report_button) == widgets.index(top.stop_button) + 1
+    assert widgets.index(top.report_folder_button) == widgets.index(top.report_button) + 1
 
 
 def test_start_is_labelled_resume_while_paused(gui):
@@ -929,27 +1053,87 @@ def test_a_path_request_supersedes_an_unanswered_text_request(gui):
 # --------------------------------------------------------------------------
 
 
-def test_report_ready_points_the_report_button_at_the_run(gui, tmp_path):
-    """The button is live from the start; a finished run redirects it at itself.
-
-    Always enabled on purpose: old reports are browsable without finishing a
-    run. Before the first ReportReady the destination is the reports root,
-    which open_report_folder() resolves from the config.
-    """
+def test_the_report_button_is_greyed_until_there_is_a_report(gui, tmp_path):
+    """Greyed when the window opens; ReportReady makes it live and points it at
+    the report; the next run greys it again until its own report is written."""
     from pypts.messages.core_hmi_communication import ReportReady
 
     instance, _outbox, inbox = gui
-    assert instance.top_bar.report_button.isEnabled() is True
-    assert instance.report_dir is None
+    button = instance.top_bar.report_button
+    assert button.isEnabled() is False
+    assert "No report yet" in button.toolTip()
+    assert instance.report_path is None
 
     run_dir = tmp_path / "run_1"
-    inbox.send(
-        ReportReady(report_path=str(run_dir / "report.html"), report_dir=str(run_dir))
-    )
+    report = run_dir / "report.html"
+    inbox.send(ReportReady(report_path=str(report), report_dir=str(run_dir)))
     instance.poll_core()
 
-    assert instance.top_bar.report_button.isEnabled() is True
-    assert instance.report_dir == str(run_dir)
+    assert button.isEnabled() is True
+    assert instance.report_path == str(report)
+
+    inbox.send(RunStarted(recipe_name="demo", recipe_description="d"))
+    instance.poll_core()
+
+    assert button.isEnabled() is False
+    assert instance.report_path is None
+
+
+def test_the_folder_button_opens_the_run_folder_once_there_is_one(
+    gui, tmp_path, monkeypatch
+):
+    """Never greyed; the reports root first, then the folder ReportReady names."""
+    from pypts.hmi.gui import gui as gui_module
+    from pypts.messages.core_hmi_communication import ReportReady
+
+    instance, _outbox, inbox = gui
+    button = instance.top_bar.report_folder_button
+    opened = []
+    monkeypatch.setattr(
+        gui_module.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile())
+    )
+    reports_root = tmp_path / "reports"
+    reports_root.mkdir()
+
+    class ReportsRootOnly:
+        def get_parameter(self, name):
+            assert name == "paths.reports_dir"
+            return str(reports_root)
+
+    monkeypatch.setattr(gui_module, "ConfigHandler", ReportsRootOnly)
+    assert button.isEnabled() is True
+
+    button.click()
+
+    run_dir = tmp_path / "run_1"
+    run_dir.mkdir()
+    inbox.send(ReportReady(report_path=str(run_dir / "report.html"), report_dir=str(run_dir)))
+    instance.poll_core()
+    button.click()
+
+    assert [Path(path) for path in opened] == [reports_root, run_dir]
+
+
+def test_the_report_button_opens_the_html_report(gui, tmp_path, monkeypatch):
+    """After a run the button opens the report itself, not the folder holding it."""
+    from pypts.hmi.gui import gui as gui_module
+    from pypts.messages.core_hmi_communication import ReportReady
+
+    instance, _outbox, inbox = gui
+    run_dir = tmp_path / "run_1"
+    run_dir.mkdir()
+    report = run_dir / "report.html"
+    report.write_text("<html></html>", encoding="utf-8")
+    opened = []
+    monkeypatch.setattr(
+        gui_module.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile())
+    )
+    inbox.send(ReportReady(report_path=str(report), report_dir=str(run_dir)))
+    instance.poll_core()
+
+    instance.top_bar.report_button.click()
+
+    assert [Path(path) for path in opened] == [report]
 
 # --------------------------------------------------------------------------
 # The LOG OUTPUT panel
@@ -1556,6 +1740,7 @@ def test_every_top_bar_control_describes_itself(gui):
         top.pause_button,
         top.stop_button,
         top.report_button,
+        top.report_folder_button,
     )
     for control in controls:
         assert control.toolTip() != ""
@@ -1686,7 +1871,7 @@ def test_a_finished_run_forgets_it_was_paused(gui, inbox_run_started):
     assert top.pause_button.isEnabled() is False
     assert top.start_button.isEnabled() is True
     assert top.start_button.accessibleName() == "Start"
-    assert instance.window.recipe_label.text() == "Done - demo: PASS\nno steps ran"
+    assert instance.window.recipe_label.text() == "Done - demo"
 
 
 def an_outcome(result):
@@ -1705,9 +1890,7 @@ def test_a_finished_run_leaves_its_summary_above_the_table(gui, inbox_run_starte
     inbox.send(RunFinished(result=ResultType.FAIL, outcomes=outcomes))
     instance.poll_core()
 
-    assert instance.window.recipe_label.text() == (
-        "Done - demo: FAIL\n4 steps: 2 PASS, 1 FAIL, 1 SKIP"
-    )
+    assert instance.window.recipe_label.text() == "Done - demo"
     assert instance.status_label.text() == "Status: Finished"
 
 
@@ -1721,7 +1904,7 @@ def test_a_run_stopped_while_paused_shows_its_summary_not_running(gui, inbox_run
     inbox.send(RunFinished(result=ResultType.STOP, outcomes=(an_outcome(ResultType.PASS),)))
     instance.poll_core()
 
-    assert instance.window.recipe_label.text() == "Stopped - demo\n1 step: 1 PASS"
+    assert instance.window.recipe_label.text() == "Stopped - demo"
     assert instance.status_label.text() == "Status: Stopped"
 
 
@@ -1737,7 +1920,7 @@ def test_the_report_status_line_does_not_hide_the_run_state(gui, inbox_run_start
     instance.poll_core()
 
     assert instance.status_label.text() == "Status: Finished"
-    assert instance.window.recipe_label.text() == "Done - demo: PASS\n1 step: 1 PASS"
+    assert instance.window.recipe_label.text() == "Done - demo"
 
 
 def test_a_new_run_starts_unpaused(gui, inbox_run_started):
@@ -3215,7 +3398,7 @@ def test_recipe_unloaded_puts_the_window_back_as_it_opened(gui):
     assert not top.unload_button.isEnabled()
     assert top.metadata_label.text() == ""
     assert top.open_button.isEnabled()
-    assert instance.report_dir is None
+    assert instance.report_path is None
 
 
 def test_unloading_switches_the_run_log_and_the_panel_follows_the_new_file(
@@ -4003,6 +4186,9 @@ def test_the_end_of_run_logo_carries_the_verdict_counts(gui, tmp_path):
     instance.poll_core()
 
     assert panel.is_showing_run_counts()
+    assert panel.run_info_label.isHidden() is False
+    assert panel.run_info_label.text().startswith("Recipe: ")
+    assert "\nRun time: " in panel.run_info_label.text()
     assert panel.total_badge.text().startswith("<b style='font-size:16px'>2</b>")
     assert panel.count_badges[ResultType.PASS].text().startswith("<b style='font-size:16px'>1</b>")
     assert panel.count_badges[ResultType.DONE].text().startswith("<b style='font-size:16px'>1</b>")
@@ -4010,6 +4196,7 @@ def test_the_end_of_run_logo_carries_the_verdict_counts(gui, tmp_path):
 
     start_picture_run(instance, inbox, event)
     assert not panel.is_showing_run_counts(), "the next run takes them away"
+    assert panel.run_info_label.isHidden() is True
 
 
 def test_a_failed_run_ends_on_the_failed_logo(gui, tmp_path):
@@ -4652,7 +4839,7 @@ def test_run_finished_tears_graph_down_and_shows_verdict(qtbot, tmp_path):
     center.step_started(watch.step_id)
     assert panel.is_showing_graph()
 
-    center.run_finished(ResultType.PASS)
+    center.run_finished(ResultType.PASS, "demo")
 
     assert not panel.is_showing_graph()
     assert panel.stream_graph.shown_name() is None
@@ -4669,7 +4856,7 @@ def test_look_back_at_graph_step_draws_static_graph(qtbot, tmp_path):
     center.step_finished(graph_step_outcome(watch))
     center.step_started(bare.step_id)
     center.step_finished(graph_step_outcome(bare))
-    center.run_finished(ResultType.PASS)
+    center.run_finished(ResultType.PASS, "demo")
 
     center.review_step(watch.step_id)
     assert panel.is_showing_review()
@@ -4691,7 +4878,7 @@ def test_a_new_recipe_forgets_the_run_folder(qtbot, tmp_path):
     center, watch, _bare = a_center_running_graphs(qtbot, tmp_path)
     center.step_started(watch.step_id)
     center.step_finished(graph_step_outcome(watch))
-    center.run_finished(ResultType.PASS)
+    center.run_finished(ResultType.PASS, "demo")
     center.review_step(watch.step_id)
     assert center.interaction.is_showing_graph()
 

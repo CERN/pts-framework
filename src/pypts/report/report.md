@@ -110,7 +110,9 @@ From top to bottom:
 - **Masthead** — recipe name; the identity line (each non-empty `report_metadata` value under
   its `humanise()`d name, `serial_number` → "Serial number", then the start time); the
   description; the verdict box, coloured by result (`IN PROGRESS` when no `RunFinished`
-  arrived).
+  arrived). Every verdict colour on the page — the box, the chips, the badges — is the GUI's
+  light-theme chip (`--pass` text on `--pass-bg`, … in `PAGE_CSS`, copied from
+  `hmi/gui/palette.py LIGHT_VERDICTS`; `test_report.py` fails when they drift apart).
 - **Metric tiles** — *Steps*, *Failed, error or stopped* (`PROBLEM_RESULTS`, red when above
   0), *Wall time* (`run_finished_at - run_started_at`; "Time in steps", the sum of the step
   durations, when the finish time is unknown), and one **filter chip** per result present,

@@ -514,16 +514,19 @@ def render_report(
 """
 
 
+#: The verdict colours (`--pass` text on `--pass-bg`, ...) are the GUI's light-theme
+#: chips, `hmi/gui/palette.py LIGHT_VERDICTS`, copied - the report does not import
+#: the GUI. test_report.py fails when the two drift apart.
 PAGE_CSS = """
 :root {
   --ink: #1b2430; --muted: #5a6575; --line: #dfe4ea; --page: #f4f6f9; --card: #ffffff;
   --accent: #0033a0;
-  --pass: #1e7b34; --pass-bg: #e3f3e6;
-  --done: #33691e; --done-bg: #dcedc8;
-  --fail: #b3261e; --fail-bg: #fbe4e2;
-  --error: #8a4500; --error-bg: #fdeed9;
-  --skip: #4b5563; --skip-bg: #eef0f3;
-  --stop: #6b3fa0; --stop-bg: #efe6f8;
+  --pass: #1b4f24; --pass-bg: #c8e6c9;
+  --done: #33691e; --done-bg: #f1f8e9;
+  --fail: #7b0000; --fail-bg: #f28b82;
+  --error: #bf360c; --error-bg: #ffcc80;
+  --skip: #c49000; --skip-bg: #fff9c4;
+  --stop: #4b4b4b; --stop-bg: #d3d3d3;
   --unknown: #4b5563; --unknown-bg: #eef0f3;
 }
 * { box-sizing: border-box; }
@@ -557,13 +560,13 @@ pre { font-family: Consolas, "Cascadia Mono", "SFMono-Regular", Menlo, monospace
 .id-label { color: var(--muted); }
 .description { margin: 6px 0 0; color: var(--muted); }
 .verdict { flex: none; text-align: center; min-width: 130px; padding: 10px 18px;
-  border-radius: 8px; color: #fff; background: var(--unknown); }
-.r-PASS .verdict { background: var(--pass); }
-.r-DONE .verdict { background: var(--done); }
-.r-FAIL .verdict { background: var(--fail); }
-.r-ERROR .verdict { background: var(--error); }
-.r-SKIP .verdict { background: var(--skip); }
-.r-STOP .verdict { background: var(--stop); }
+  border-radius: 8px; color: var(--unknown); background: var(--unknown-bg); }
+.r-PASS .verdict { color: var(--pass); background: var(--pass-bg); }
+.r-DONE .verdict { color: var(--done); background: var(--done-bg); }
+.r-FAIL .verdict { color: var(--fail); background: var(--fail-bg); }
+.r-ERROR .verdict { color: var(--error); background: var(--error-bg); }
+.r-SKIP .verdict { color: var(--skip); background: var(--skip-bg); }
+.r-STOP .verdict { color: var(--stop); background: var(--stop-bg); }
 .verdict-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; }
 .verdict-value { font-size: 26px; font-weight: 700; letter-spacing: 0.04em; }
 
@@ -633,7 +636,7 @@ tbody.sequence-end tr.summary td { color: var(--muted); font-size: 13px; }
 
 .toggle { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px;
   background: transparent; cursor: pointer; }
-.toggle:hover { background: var(--skip-bg); }
+.toggle:hover { background: var(--unknown-bg); }
 .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .chevron { display: inline-block; width: 8px; height: 8px;
   border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
@@ -663,7 +666,7 @@ tr.details td { background: #fbfcfd; padding: 2px 10px 12px; }
 .detail pre { margin: 0; padding: 8px 12px; max-height: 360px; overflow: auto;
   background: #f3f5f8; border: 1px solid var(--line); border-radius: 6px; font-size: 12.5px;
   white-space: pre-wrap; overflow-wrap: anywhere; }
-.detail-error pre { background: var(--fail-bg); border-color: #f1c2bd; color: #7a1a14; }
+.detail-error pre { background: #fbe4e2; border-color: #f1c2bd; color: #7a1a14; }
 .detail-meta { margin-top: 8px; font-size: 11px; color: var(--muted); }
 .empty { padding: 24px; text-align: center; background: var(--card);
   border: 1px dashed var(--line); border-radius: 10px; }

@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 """
-The right-side content: InteractionPanel (idle / prompt / text / path) + LogPanel.
+The right-side content: InteractionPanel (idle / prompt / text / path) + LogPanel,
+split by a boundary the operator drags (log_splitter); the log's pin button folds
+it away to its header row (set_log_collapsed()).
 
 The left side (the Run | Results tabs) is owned by PtsMainWindow. This widget
 manages only the right column and the exact-once answer contract:
@@ -31,7 +33,7 @@ picture of its own owns the picture area while it is open, and the run's view
 (a graph caught up) comes back when it is answered; a question without one
 leaves the run's view where it is. Outside a run there is no card and the area
 shows the logo - or, once a run has ended, the logo marked "TESTS PASSED" or
-"TESTS FAILED", with the run's verdict counts in badges under it, until the
+"TESTS FAILED", with the run's verdict counts in badges above it, until the
 next run or another recipe; the run's graph is torn down when it ends.
 
 **Looking back at a step** (gui.md §19): a click on a step's name or Result
@@ -55,13 +57,23 @@ import time
 from collections.abc import Callable
 from uuid import UUID
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QStyle, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSplitter,
+    QStyle,
+    QVBoxLayout,
+    QWidget,
+)
 
-from pypts.hmi.gui.interaction_panel import InteractionPanel
+from pypts.hmi.gui.interaction_panel import InteractionPanel, run_info_text
 from pypts.hmi.gui.log_panel import LEVEL_GROUPS, LogPanel
+from pypts.hmi.gui.palette import get_palette
 from pypts.hmi.gui.resources import RUN_FAILED_IMAGE, RUN_PASSED_IMAGE
 from pypts.hmi.gui.run_display import RunDisplay
+from pypts.hmi.gui.top_bar import svg_icon
 from pypts.logger.log import log
 from pypts.messages.common_messages import ResultType, StepOutcome
 from pypts.messages.run_events import (
@@ -94,6 +106,28 @@ LOG_ALERT_TOOLTIPS = {
     "WARNING": "A warning reached the log since it was last cleared.",
     "ERROR": "An error reached the log since it was last cleared.",
 }
+
+#: The log's height when the window opens, in pixels; the boundary above it
+#: can be dragged from there.
+LOG_START_HEIGHT = 190
+
+#: Qt's "no maximum" for a widget's size (QWIDGETSIZE_MAX in C++).
+QWIDGETSIZE_MAX = 16777215
+
+#: The pin button's tooltip, log shown and log pinned down (folded away).
+LOG_PIN_TOOLTIP = "Pin the log down: fold it away, the header stays to bring it back."
+LOG_UNPIN_TOOLTIP = "Unpin the log: bring it back at the height it had."
+
+#: The pin icon: outlined while the log is shown, filled ({fill}) once pinned down.
+_PIN_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"'
+    ' fill="none" stroke="{color}" stroke-width="1.4" stroke-linecap="round"'
+    ' stroke-linejoin="round">'
+    '<path d="M5 1.5h6"/>'
+    '<path d="M6.5 1.5v4.5L4 9.5h8L9.5 6V1.5" fill="{fill}"/>'
+    '<path d="M8 9.5v5"/>'
+    "</svg>"
+)
 
 
 class CenterContent(QWidget):
@@ -140,12 +174,41 @@ class CenterContent(QWidget):
         for group in LEVEL_GROUPS:
             log_header.addWidget(self._log_filter_button(group))
 
+        self._dark = False
+        #: The pin: folds the log away to its header row, and back
+        #: (set_log_collapsed()). An icon only; checked while pinned down.
+        self.log_collapse_button = QPushButton()
+        self.log_collapse_button.setObjectName("logPinButton")
+        self.log_collapse_button.setCheckable(True)
+        self.log_collapse_button.setToolTip(LOG_PIN_TOOLTIP)
+        self.log_collapse_button.toggled.connect(self.set_log_collapsed)
+        self._refresh_pin_icon()
+        log_header.addSpacing(8)
+        log_header.addWidget(self.log_collapse_button)
+
+        #: The header row and the panel, under the splitter handle.
+        self.log_section = QWidget()
+        log_column = QVBoxLayout(self.log_section)
+        log_column.setContentsMargins(0, 4, 0, 0)
+        log_column.setSpacing(4)
+        log_column.addLayout(log_header)
+        log_column.addWidget(self.log_panel, stretch=1)
+
+        # The boundary between the picture area and the log can be dragged.
+        self.log_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.log_splitter.setChildrenCollapsible(False)
+        self.log_splitter.addWidget(self.interaction)
+        self.log_splitter.addWidget(self.log_section)
+        self.log_splitter.setStretchFactor(0, 1)
+        self.log_splitter.setStretchFactor(1, 0)
+        self.log_splitter.setSizes([LOG_START_HEIGHT * 4, LOG_START_HEIGHT])
+        #: The splitter's sizes before the log was collapsed, to go back to.
+        self._sizes_before_collapse: list[int] = []
+
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(4)
-        column.addWidget(self.interaction, stretch=1)
-        column.addLayout(log_header)
-        column.addWidget(self.log_panel)
+        column.setSpacing(0)
+        column.addWidget(self.log_splitter)
 
     def _log_filter_button(self, group: str) -> QPushButton:
         """One checkable filter button, on (its lines shown) to start with."""
@@ -162,6 +225,50 @@ class CenterContent(QWidget):
         button.toggled.connect(on_toggled)
         self.log_filter_buttons[group] = button
         return button
+
+    def set_log_collapsed(self, collapsed: bool) -> None:
+        """
+        Fold the log away to its header row, or bring it back at the height it
+        had. The button stays in the header, so the log can always come back.
+        """
+        if collapsed == self.is_log_collapsed():
+            return
+        if collapsed:
+            self._sizes_before_collapse = self.log_splitter.sizes()
+            self.log_panel.setVisible(False)
+            # Down to the bottom of the pane: the header row's height and no
+            # more, and the picture area takes all the rest - not a gap where
+            # the log was. Nothing left to drag, so the handle goes too.
+            header_height = self.log_section.sizeHint().height()
+            self.log_section.setMaximumHeight(header_height)
+            total = sum(self._sizes_before_collapse)
+            self.log_splitter.setSizes([max(total - header_height, 0), header_height])
+            self.log_splitter.handle(1).setVisible(False)
+            self.log_collapse_button.setToolTip(LOG_UNPIN_TOOLTIP)
+        else:
+            self.log_section.setMaximumHeight(QWIDGETSIZE_MAX)
+            self.log_splitter.handle(1).setVisible(True)
+            self.log_panel.setVisible(True)
+            if self._sizes_before_collapse:
+                self.log_splitter.setSizes(self._sizes_before_collapse)
+            self.log_collapse_button.setToolTip(LOG_PIN_TOOLTIP)
+        self.log_collapse_button.blockSignals(True)
+        self.log_collapse_button.setChecked(collapsed)
+        self.log_collapse_button.blockSignals(False)
+        self._refresh_pin_icon()
+
+    def _refresh_pin_icon(self) -> None:
+        palette = get_palette(self._dark)
+        if self.log_collapse_button.isChecked():
+            fill = palette.text_muted
+        else:
+            fill = "none"
+        svg = _PIN_SVG.format(color=palette.text_muted, fill=fill)
+        self.log_collapse_button.setIcon(svg_icon(svg))
+
+    def is_log_collapsed(self) -> bool:
+        """Logical state: not Qt visibility of an unshown window."""
+        return self.log_panel.isHidden()
 
     # --- Compatibility properties for tests ------------------------------------
 
@@ -215,8 +322,10 @@ class CenterContent(QWidget):
     # --- Dark mode -------------------------------------------------------------
 
     def set_dark(self, dark: bool) -> None:
+        self._dark = dark
         self.interaction.set_dark(dark)
         self.log_panel.set_dark(dark)
+        self._refresh_pin_icon()
 
     # --- The questions ---------------------------------------------------------
 
@@ -342,12 +451,13 @@ class CenterContent(QWidget):
         self.interaction.run_header.start()
         self._show_run_view()
 
-    def run_finished(self, result: ResultType) -> None:
+    def run_finished(self, result: ResultType, recipe_name: str) -> None:
         """
-        Back to the logo, marked with how the run ended, and no header: the
-        run's pictures and graph belong to the run. Its steps can still be
-        looked back at.
+        Back to the logo, marked with how the run ended, with the run's recipe,
+        run time and counts above it, and no header: the run's pictures and
+        graph belong to the run. Its steps can still be looked back at.
         """
+        run_time = time.monotonic() - self.run_display.run_started_at
         # The graph goes, and its stream files are let go of: the run is over.
         self.interaction.stream_graph.forget_run()
         self.run_display.run_finished()
@@ -355,7 +465,11 @@ class CenterContent(QWidget):
         self.interaction.run_header.stop()
         self.cancel_pending()
         self.show_idle()
-        self.interaction.set_run_result(run_result_image(result), dict(self.run_display.counts))
+        self.interaction.set_run_result(
+            run_result_image(result),
+            dict(self.run_display.counts),
+            run_info_text(recipe_name, run_time),
+        )
 
     def sequence_started(self, sequence_name: str) -> None:
         self.run_display.sequence_started(sequence_name)

@@ -49,11 +49,12 @@ class Chip:
 #: Verdict -> chip on a light background, keyed by `ResultType.name` plus the two
 #: states a step is in before it has one. Pastel fills with dark text, inherited
 #: from the old GUI (`old_code/utils.py get_step_result_colors`) - except DONE,
-#: which was cyan there: at CERN blue means "disconnected", so DONE is a light green.
+#: which was cyan there: at CERN blue means "disconnected", so DONE is an
+#: almost-white, warm green tint.
 LIGHT_VERDICTS: dict[str, Chip] = {
     "PASS": Chip("#C8E6C9", "#1B4F24"),
     "FAIL": Chip("#F28B82", "#7B0000"),
-    "DONE": Chip("#DCEDC8", "#33691E"),
+    "DONE": Chip("#F1F8E9", "#33691E"),
     "SKIP": Chip("#FFF9C4", "#C49000"),
     "ERROR": Chip("#FFCC80", "#BF360C"),
     "STOP": Chip("#D3D3D3", "#4B4B4B"),
@@ -68,7 +69,7 @@ LIGHT_VERDICTS: dict[str, Chip] = {
 DARK_VERDICTS: dict[str, Chip] = {
     "PASS": Chip("#1E3D26", "#8FD69B"),
     "FAIL": Chip("#4A2320", "#F2A79E"),
-    "DONE": Chip("#2C3A1E", "#C5E1A5"),
+    "DONE": Chip("#2C3A1E", "#E6F2D5"),
     "SKIP": Chip("#3E3A1C", "#E3D28C"),
     "ERROR": Chip("#48331A", "#F0B67C"),
     "STOP": Chip("#3A3A3A", "#C4C4C4"),
@@ -193,7 +194,7 @@ class Palette:
     icon_stop: str
     icon_disabled: str
 
-    #: The run progress bar beside the recipe label (run_progress.py): the
+    #: The run progress bar over the right-hand pane (run_progress.py): the
     #: groove, and the green that fills it.
     progress_track: str
     progress_fill: str

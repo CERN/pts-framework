@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 """
-RunProgress: the small green bar at the right end of the recipe label row.
+RunProgress: the green bar across the top of the right-hand pane, over the
+picture area and the log.
 
 GUI only - nothing is sent and CORE knows nothing of it (gui.md §15). The total
 comes from the `SequenceSummary` the step table is filled from; the progress
@@ -27,8 +28,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QWidget
 from pypts.messages.common_messages import StepOutcome
 from pypts.messages.run_events import SequenceSummary
 
-#: The bar's size, in pixels. Small: it is a glance, not a panel.
-_BAR_WIDTH = 180
+#: The bar's height, in pixels. It takes the pane's whole width.
 _BAR_HEIGHT = 8
 
 
@@ -50,7 +50,7 @@ class RunProgress(QWidget):
         # The label beside it says the numbers; Qt's own text inside an 8 px
         # bar would be unreadable.
         self.bar.setTextVisible(False)
-        self.bar.setFixedSize(_BAR_WIDTH, _BAR_HEIGHT)
+        self.bar.setFixedHeight(_BAR_HEIGHT)
 
         self.label = QLabel()
         self.label.setObjectName("runProgressLabel")
@@ -58,7 +58,7 @@ class RunProgress(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
-        row.addWidget(self.bar, alignment=Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.bar, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.label, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         #: The ids of the rows that count, from the sequence on show.

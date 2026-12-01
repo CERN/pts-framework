@@ -31,20 +31,25 @@ from pypts.hmi.gui.resources import (
     make_placeholder_pixmap,
 )
 from pypts.hmi.gui.run_display import RunDisplay, StepReview
-from pypts.hmi.gui.run_header import RunHeader
+from pypts.hmi.gui.run_header import RunHeader, elapsed_text
 from pypts.hmi.gui.stream_graph import StreamGraph
 from pypts.hmi.gui.summary_panel import SummaryBadge
 from pypts.messages.common_messages import ResultType
 
-#: The verdicts counted under the end-of-run logo, after TOTAL. STOP is left
+#: The verdicts counted above the end-of-run logo, after TOTAL. STOP is left
 #: out: a stopped run says so on its logo.
 END_OF_RUN_COUNTS = (
     ResultType.PASS,
-    ResultType.FAIL,
     ResultType.DONE,
     ResultType.SKIP,
+    ResultType.FAIL,
     ResultType.ERROR,
 )
+
+def run_info_text(recipe_name: str, seconds: float) -> str:
+    """The lines above the end-of-run badges: the recipe and how long the run took."""
+    return f"Recipe: {recipe_name}\nRun time: {elapsed_text(seconds)}"
+
 
 #: The button every prompt carries beyond the recipe's own options, so the
 #: operator is never trapped in front of a question they cannot answer. It is
@@ -119,9 +124,12 @@ class InteractionPanel(QWidget):
         # What the idle picture says about the last run: None (the plain logo),
         # RUN_PASSED_IMAGE or RUN_FAILED_IMAGE. Set by set_run_result().
         self._run_result_image: str | None = None
-        # The last run's verdict counts, shown under its logo; None outside
+        # The last run's verdict counts, shown above its logo; None outside
         # that time. Set by set_run_result().
         self._run_counts: dict[ResultType, int] | None = None
+        # The last run's recipe and run time, shown above its badges; "" outside
+        # that time. Set by set_run_result().
+        self._run_info = ""
         self._selected_button_index = -1
         self._current_image_path: str | None = None
         self._mode = "idle"
@@ -145,6 +153,31 @@ class InteractionPanel(QWidget):
         self.run_header = RunHeader(display)
         self.run_header.setVisible(False)
         self._inner.addWidget(self.run_header)
+
+        # Above the end-of-run badges, on the left: the run's recipe and run
+        # time (run_info_text()). Shown exactly with the badges.
+        self.run_info_label = QLabel()
+        self.run_info_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.run_info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.run_info_label.setVisible(False)
+        self._inner.addWidget(self.run_info_label)
+
+        # Above the end-of-run logo: TOTAL and the END_OF_RUN_COUNTS, as the
+        # Summary tab draws them. Shown exactly while that logo is on screen.
+        self.run_counts_row = QWidget()
+        counts_layout = QHBoxLayout(self.run_counts_row)
+        counts_layout.setContentsMargins(0, 0, 0, 0)
+        counts_layout.setSpacing(8)
+        self.total_badge = SummaryBadge("TOTAL")
+        counts_layout.addWidget(self.total_badge)
+        self.count_badges: dict[ResultType, SummaryBadge] = {}
+        for result_type in END_OF_RUN_COUNTS:
+            badge = SummaryBadge(result_type.name)
+            self.count_badges[result_type] = badge
+            counts_layout.addWidget(badge)
+        counts_layout.addStretch()
+        self.run_counts_row.setVisible(False)
+        self._inner.addWidget(self.run_counts_row)
 
         # The picture area: the picture, the logo, or "No image available".
         # During a run it is hidden when no picture applies - the step card
@@ -172,24 +205,6 @@ class InteractionPanel(QWidget):
         )
         self.missing_image_label.setVisible(False)
         self._inner.addWidget(self.missing_image_label)
-
-        # Under the end-of-run logo: TOTAL and the END_OF_RUN_COUNTS, as the
-        # Summary tab draws them. Shown exactly while that logo is on screen.
-        self.run_counts_row = QWidget()
-        counts_layout = QHBoxLayout(self.run_counts_row)
-        counts_layout.setContentsMargins(0, 0, 0, 0)
-        counts_layout.setSpacing(8)
-        counts_layout.addStretch()
-        self.total_badge = SummaryBadge("TOTAL")
-        counts_layout.addWidget(self.total_badge)
-        self.count_badges: dict[ResultType, SummaryBadge] = {}
-        for result_type in END_OF_RUN_COUNTS:
-            badge = SummaryBadge(result_type.name)
-            self.count_badges[result_type] = badge
-            counts_layout.addWidget(badge)
-        counts_layout.addStretch()
-        self.run_counts_row.setVisible(False)
-        self._inner.addWidget(self.run_counts_row)
 
         self.message_label = QLabel()
         self.message_label.setWordWrap(True)
@@ -454,15 +469,21 @@ class InteractionPanel(QWidget):
         self._set_image_from_path(image_path)
 
     def set_run_result(
-        self, result_image: str | None, counts: dict[ResultType, int] | None = None
+        self,
+        result_image: str | None,
+        counts: dict[ResultType, int] | None = None,
+        info: str = "",
     ):
         """
         What the idle picture shows instead of the plain logo:
         `RUN_PASSED_IMAGE`, `RUN_FAILED_IMAGE`, or None for the logo itself -
-        and `counts`, the run's verdict counts, in badges under it; None for none.
+        and `counts`, the run's verdict counts, in badges above it; None for none.
+        `info` (run_info_text()) goes above the badges, on the left.
         """
         self._run_result_image = result_image
         self._run_counts = counts
+        self._run_info = info
+        self.run_info_label.setText(info)
         if counts is not None:
             total = 0
             for count in counts.values():
@@ -477,8 +498,10 @@ class InteractionPanel(QWidget):
         return not self.run_counts_row.isHidden()
 
     def _refresh_run_counts(self):
-        """The badges are on screen exactly with the logo, after a run."""
-        self.run_counts_row.setVisible(self._run_counts is not None and self.is_showing_logo())
+        """The badges and the run's info are on screen exactly with the logo, after a run."""
+        shown = self._run_counts is not None and self.is_showing_logo()
+        self.run_counts_row.setVisible(shown)
+        self.run_info_label.setVisible(shown and self._run_info != "")
 
     def run_result_shown(self) -> str | None:
         """The end-of-run picture on screen now, or None when it is not one."""

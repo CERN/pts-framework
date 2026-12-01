@@ -58,6 +58,15 @@ _REPORT_SVG = (
     '<path d="M5.5 8.5h5M5.5 11h5"/>'
     "</svg>"
 )
+#: A folder with lines in it: the report folder, not Open's empty folder.
+_REPORT_FOLDER_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"'
+    ' fill="none" stroke="{color}" stroke-width="1.5" stroke-linecap="round"'
+    ' stroke-linejoin="round">'
+    '<path d="M2 12V5a1 1 0 011-1h3.5l1.5 1.5H13a1 1 0 011 1V12a1 1 0 01-1 1H3a1 1 0 01-1-1z"/>'
+    '<path d="M5 8.5h6M5 10.5h4"/>'
+    "</svg>"
+)
 _PLAY_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"'
     ' fill="{color}"><polygon points="4,2 14,8 4,14"/></svg>'
@@ -76,6 +85,7 @@ RESUME_LABEL = "Resume"
 PAUSE_LABEL = "Pause"
 STOP_LABEL = "Stop"
 REPORT_LABEL = "Report"
+REPORT_FOLDER_LABEL = "Folder"
 
 #: In the bar's right corner while engineering mode is on.
 ENGINEERING_BANNER_TEXT = "With great engineering mode comes great responsibility"
@@ -136,6 +146,7 @@ class TopBarContent(QToolBar):
         on_stop: Callable[[], None],
         on_pause: Callable[[], None],
         on_open_report: Callable[[], None],
+        on_open_report_folder: Callable[[], None] = lambda: None,
         on_preview: Callable[[], None] = lambda: None,
         on_unload: Callable[[], None] = lambda: None,
     ) -> None:
@@ -149,6 +160,7 @@ class TopBarContent(QToolBar):
         self._on_stop = on_stop
         self._on_pause = on_pause
         self._on_open_report = on_open_report
+        self._on_open_report_folder = on_open_report_folder
         self._on_preview = on_preview
         self._on_unload = on_unload
         self._dark = False
@@ -186,6 +198,16 @@ class TopBarContent(QToolBar):
         # Beside Stop: the report of the run just ended is what is wanted next.
         self.report_button = _labelled_button(REPORT_LABEL)
         self.report_button.clicked.connect(self._on_open_report)
+        # Greyed until a run's report is on disk (set_report_available()).
+        self.report_button.setEnabled(False)
+
+        # Beside Report: the folder holding the report, the CSV and the run log -
+        # the reports root before there is one. Never greyed: old runs are
+        # always there to browse.
+        self.report_folder_button = _labelled_button(REPORT_FOLDER_LABEL)
+        self.report_folder_button.clicked.connect(
+            lambda _checked=False: self._on_open_report_folder()
+        )
 
         # What the run has learned about the unit on the bench: the globals the
         # recipe named in `report_metadata`, most often its serial number. Empty
@@ -211,6 +233,7 @@ class TopBarContent(QToolBar):
         self.addWidget(self.pause_button)
         self.addWidget(self.stop_button)
         self.addWidget(self.report_button)
+        self.addWidget(self.report_folder_button)
         self.addWidget(spacer)
         self.addWidget(self.metadata_label)
         self.addWidget(self.engineering_label)
@@ -258,7 +281,11 @@ class TopBarContent(QToolBar):
         self.stop_button.setIcon(
             svg_icon(_STOP_SVG.format(color=palette.icon_stop if can_stop else disabled))
         )
-        self.report_button.setIcon(svg_icon(_REPORT_SVG.format(color=icon_color)))
+        report_color = icon_color if self.report_button.isEnabled() else disabled
+        self.report_button.setIcon(svg_icon(_REPORT_SVG.format(color=report_color)))
+        self.report_folder_button.setIcon(
+            svg_icon(_REPORT_FOLDER_SVG.format(color=icon_color))
+        )
 
     def _refresh_descriptions(self) -> None:
         """
@@ -320,9 +347,16 @@ class TopBarContent(QToolBar):
         )
         describe(
             self.report_button,
+            "Open report",
+            "Open this run's HTML report in the browser."
+            if self.report_button.isEnabled()
+            else "No report yet - one is written when a run ends.",
+        )
+        describe(
+            self.report_folder_button,
             "Open report folder",
-            "Open this run's report folder. Before the first run of a session, "
-            "opens the folder holding every report.",
+            "Open the last run's folder: its report, CSV and run log. Before there is "
+            "one, opens the folder holding every report.",
         )
 
     def _why_no_start(self) -> str:
@@ -385,6 +419,11 @@ class TopBarContent(QToolBar):
     def set_preview_available(self, available: bool) -> None:
         """Whether there is recipe text to preview - the GUI knows, from the file."""
         self.preview_button.setEnabled(available)
+        self._refresh_controls()
+
+    def set_report_available(self, available: bool) -> None:
+        """Whether the last run's HTML report is on disk - from ReportReady."""
+        self.report_button.setEnabled(available)
         self._refresh_controls()
 
     # --- State transitions, each caused by a message ---------------------------

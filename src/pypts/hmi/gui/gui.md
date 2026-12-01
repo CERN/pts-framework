@@ -31,7 +31,7 @@ during a run — and `RunHeader`, the step card on top of it, §18),
 whole-line reading `LogTail` is built on), `stream_reader.py` (Qt-free reader of a stream CSV, §8),
 `stream_graph.py` (`StreamGraph` — the XY graph widget, §20),
 `run_state.py` (`RunState` — where the run is, one owner, §13),
-`run_progress.py` (`RunProgress` — the progress bar in the recipe label row, §15),
+`run_progress.py` (`RunProgress` — the progress bar across the top of the right-hand pane, §15),
 `single_instance.py` (`InstanceServer` / `show_running_instance()` — one window per user, §21).
 Styling: `palette.py` — **every colour the GUI uses, and the only file allowed a
 hex literal** (§10) — plus `styles.py` (the light/dark QSS built from those
@@ -135,13 +135,14 @@ index.** `update_sequence` writes `str(step.id)` into the name item's
 find their row by scanning column 0 for that UUID. So the table tolerates any
 event order, and a step can be updated twice (Running... → verdict) without
 the GUI tracking a cursor. Result cells get the verdict's color pair
-(`get_step_result_colors` in the old engine's `utils.py` — removed with `old_code/`):
+(`palette.LIGHT_VERDICTS`, light theme; from `get_step_result_colors` in the old engine's
+`utils.py` — removed with `old_code/` — except DONE, §10):
 
 | Result | background | text |
 |---|---|---|
 | PASS | `#C8E6C9` | `#1B4F24` |
 | FAIL | `#F28B82` | `#7B0000` |
-| DONE | `#B2EBF2` | `#004D52` |
+| DONE | `#F1F8E9` | `#33691E` |
 | SKIP | `#FFF9C4` | `#C49000` |
 | ERROR | `#FFCC80` | `#BF360C` |
 | STOP | `#D3D3D3` | `#4B4B4B` |
@@ -280,12 +281,13 @@ upstream template) is still an open roadmap TODO before v1.0.
 
 | Qt element | Content |
 |---|---|
-| `addToolBar(top_bar)` | `TopBarContent(QToolBar)` — Open / Close / Recipe / Start / Pause / Stop / Report, each a `QToolButton` in `ToolButtonTextUnderIcon` with a small label (`_labelled_button()`, `OPEN_LABEL` … `REPORT_LABEL`; Start reads `RESUME_LABEL` while paused). `styles.py` gives them `padding: 2px 8px; font-size: 10px`. No sequence chooser (§5.3). The report button sits beside Stop and is always enabled — it opens this run's report folder once `ReportReady` names one, the `paths.reports_dir` root before that. Then the spacer and the run metadata (§10b) |
+| `addToolBar(top_bar)` | `TopBarContent(QToolBar)` — Open / Close / Recipe / Start / Pause / Stop / Report / Folder, each a `QToolButton` in `ToolButtonTextUnderIcon` with a small label (`_labelled_button()`, `OPEN_LABEL` … `REPORT_LABEL`, `REPORT_FOLDER_LABEL`; Start reads `RESUME_LABEL` while paused). `styles.py` gives them `padding: 2px 8px; font-size: 10px`. No sequence chooser (§5.3). The report button sits beside Stop and opens the last run's HTML report (`GUI.open_report()`, `GUI.report_path`). It is greyed while there is none: from the window opening, a run starting or a recipe unloading until `ReportReady` names one (`GUI._set_report_path()` → `TopBarContent.set_report_available()`), so an engineering retest, which writes no report, leaves it greyed. A report deleted since is a warning. Beside it, **Folder** (`report_folder_button`, `_REPORT_FOLDER_SVG`, never greyed) opens the folder `ReportReady` named (`GUI.open_report_folder()`, `GUI.report_dir`, cleared with `report_path`), the `paths.reports_dir` root before that or while a new run is on; a missing folder is a warning. Then the spacer and the run metadata (§10b) |
 | `setMenuBar` (built in `_build_menu()`) | File (Open Recipe, Open Recent → §9, Unload Recipe → §16, Open Config — hands `config.ini` to the machine's default editor via `_open_in_text_editor()` (`QDesktopServices`, Notepad / `xdg-open` fallback), path on hover, Restart → §10a, Exit) / Edit (Recipe Editor — `open_recipe_creator()` starts `python -m pypts.helper_applications.recipe_creator [loaded recipe]` as its own process, never waited on; Recipe Editor v2 — `open_recipe_editor_v2()` starts `pypts.helper_applications.recipe_editor` the same way, both through `_start_recipe_tool()`; Engineering Mode — checkable, §17; Settings → §10c, with the Storage page, Clear recent recipes and Restore default settings → §10a) / View (Appearance — Settings on its Appearance page; Full Screen, F11) / About (GitHub, Wiki - both open a URL, §12) |
-| `recipe_label` (`QLabel`) | "Loaded…" / "Running…" / the run summary, above the splitter; stretches across its row |
-| `run_progress` (`RunProgress`) | the same row, at the window's right edge — the green run progress bar and `6 / 15 (40 %)` (§15) |
-| `QSplitter` 52/48 | left: `view_tabs` over `left_stack`; right: `CenterContent` |
-| `view_tabs` (`ViewTabBar`) | Run \| Summary; `currentChanged` drives `left_stack` (§14) |
+| `recipe_label` (`QLabel`) | "Loaded…" / "Running…" / "Done - {recipe}", above the splitter, alone in its row |
+| `QSplitter` 52/48 | left: `view_tabs` over `left_stack`; right: a pane holding `run_progress` over `CenterContent` |
+| `run_progress` (`RunProgress`) | the top of the right-hand pane, its whole width, level with `view_tabs` — the green run progress bar and `6 / 15 (40 %)` (§15) |
+| `CenterContent` | `log_splitter`, a vertical `QSplitter`: `InteractionPanel` above, `log_section` (the LOG OUTPUT header row over `LogPanel`) below; the boundary drags (§8a) |
+| `view_tabs` (`ViewTabBar`) | Run \| Summary; `currentChanged` drives `left_stack` (§14). In the same row, after a stretch at the pane's right edge, `fold_all_button` / `unfold_all_button` (`FOLD_ALL_TEXT` "Fold all", `UNFOLD_ALL_TEXT` "Unfold all", `QPushButton#foldButton`) → `step_table.collapse_all()` / `expand_all()`; greyed while no row folds (`PtsMainWindow.refresh_fold_buttons()` after `show_sequence()` and the unload, from `StepTableContent.has_groups()`). A recipe still opens folded |
 | `left_stack` `TAB_RUN` | `run_stack`: the idle placeholder (CERN logo + "Open a YAML recipe…") until a sequence is shown, then `StepTableContent` |
 | `left_stack` `TAB_SUMMARY` | `SummaryPanel` — the last run summed up, four cards in a scroll area (§14) |
 | `QStatusBar` | status label (stretch=1), then two permanent labels at the right: a faint `pypts <version>` and `ENGINEERING MODE` (hidden outside the mode, §17) |
@@ -547,6 +549,16 @@ exists but cannot be opened is reported through a callback the GUI passes in
 **Long lines wrap** at the panel's edge (`LineWrapMode.WidgetWidth`, breaking anywhere when a
 word — a path — is longer than the panel); the horizontal scroll bar is off.
 
+**Its height is the operator's.** `CenterContent.log_splitter` (vertical, children not
+collapsible) holds the picture area and `log_section`; dragging the boundary resizes both.
+The log starts at `LOG_START_HEIGHT` (190 px) and `LogPanel` keeps a 60 px minimum. The
+header's last button, a **pin** icon (`log_collapse_button`, `logPinButton`, checkable, no text;
+`_PIN_SVG` outlined while shown, filled while pinned, in `palette.text_muted`), pins the log down:
+`set_log_collapsed(True)` hides `LogPanel`, caps `log_section` at its header row's height and
+remembers the splitter sizes; clicked again it puts the log back at those sizes. The tooltip
+says which (`LOG_PIN_TOOLTIP`, `LOG_UNPIN_TOOLTIP`). `is_log_collapsed()`. Neither the height nor the fold is saved: each start opens the log
+at `LOG_START_HEIGHT`, shown.
+
 The row over the panel: `LOG OUTPUT`, an icon, and on the right four checkable buttons —
 **DEBUG**, **INFO**, **WARNING**, **ERROR** — filled with their level colour while on, outlined while
 off (`QPushButton#logLevelButton[level=...]` in `styles.py`). **Display only**: the run log
@@ -727,7 +739,7 @@ bench screen by colour, so green is PASS and red is FAIL in both themes — that
 part is not negotiable, and it is the same set the old GUI used
 (`get_step_result_colors` in the old engine's `utils.py`, removed with `old_code/`) —
 except DONE, which was cyan there: at CERN blue means "disconnected", so DONE is a
-pastel light green (`#DCEDC8` / `#33691E`; dark `#2C3A1E` / `#C5E1A5`), lighter and
+near-white with a warm green tint (`#F1F8E9` / `#33691E`; dark `#2C3A1E` / `#E6F2D5`), paler and
 more yellow than PASS.
 What could not stay was the *value*:
 a pastel fill that reads as a soft chip on white glares on charcoal. So the dark
@@ -1027,8 +1039,8 @@ the toolbar never sees the event.
 return value proves nothing.
 
 **Unavailable looks unavailable** (2026-10-09). Every toolbar icon that can be disabled —
-Open, ×, preview, Start, Pause, Stop — is redrawn in `icon_disabled` by `_refresh_icons()`
-while it is; the report button is never disabled. The menus follow the same rule in
+Open, ×, preview, Start, Pause, Stop, Report — is redrawn in `icon_disabled` by
+`_refresh_icons()` while it is. The menus follow the same rule in
 `styles.py`: `QMenu::item:disabled` (also when hovered, so a disabled entry does not light
 up as if it could be clicked) and `QMenuBar::item:disabled` use `toolbutton_disabled`. That
 covers File → Unload Recipe with nothing loaded, and Open Recipe / Open Recent during a run.
@@ -1282,7 +1294,8 @@ gets folded away, the panel closes.
   Result looks back at the group (§19); the YAML panel with the called sequence opens on a rest
   (§12).
 - **Right-click** on the table: *Expand all* / *Collapse all* (`expand_all()` /
-  `collapse_all()`), below the two open entries (next item).
+  `collapse_all()`), below the two open entries (next item). The same two are the **Unfold all** /
+  **Fold all** buttons right of the Run | Summary tabs (§6 layout table).
 
 **Right-click → open in an editor (2026-10-12).** `_show_context_menu()` builds the menu with
 `_build_context_menu(row)` for the row under the pointer (`rowAt`, -1 below the last row):
@@ -1301,8 +1314,11 @@ too: `QDesktopServices.openUrl`, falling back to Notepad / `xdg-open`. The OS de
 be told a line, so the editor opens at the top of the file. Both entries work during a run and
 in engineering mode; an edit applies once the recipe is opened again.
 
-The row numbers in the vertical header are the real row positions, so they skip the folded
-rows (1, 2, 8, 12…); left as is.
+The row numbers in the vertical header follow the call tree, not the row positions
+(`step_table.step_numbers()`, set as vertical header items when the rows are built): the
+sequence's own rows are 1, 2, 3…, the rows of the group at 2 are 2.1, 2.2…, one level deeper
+2.2.1, and the teardown steps carry on the top-level count. So folding a group never makes the
+numbers skip (2026-12-01; they were the real row positions, 1, 2, 8, 12…, before).
 
 ## 13. Pause and Resume
 
@@ -1331,9 +1347,9 @@ only begins when the current step ends — a long wait — and Resume is also ho
 has not begun is cancelled (the engine answers that with no event).
 
 **Run summary.** `RunFinished` sets `recipe_label` (above the step table) to
-`run_summary()`: "Done - {recipe}: {result}" over "N steps: 3 PASS, 1 FAIL, ...", or
-"Stopped - {recipe}" for `STOP`; counts in the order PASS, FAIL, ERROR, DONE, SKIP, STOP,
-zeros left out. Whatever label a pause, a Resume or a `RunResumed` left is replaced.
+`run_summary(recipe, result)`: "Done - {recipe}", or "Stopped - {recipe}" for `STOP`. No
+verdict and no counts: the picture area shows those (§18, "After a run"). Whatever label a
+pause, a Resume or a `RunResumed` left is replaced.
 
 **Status bar.** One state word for the run — the `RunState` value `_set_run_state()` shows:
 Idle, Running, Pausing, Paused, Finished or Stopped. CORE's "Report generated: <path>"
@@ -1410,10 +1426,10 @@ Colours come from `palette.py`, and `set_dark()` follows the theme.
 
 ## 15. The run progress bar (2026-09-17)
 
-`run_progress.py`, `RunProgress`, built by `PtsMainWindow` as `run_progress` in the same
-`QHBoxLayout` as `recipe_label`: the label stretches, the bar sits at the window's right
-edge, so it never moves when the label's text changes. A `QProgressBar` (`runProgressBar`,
-180×8, no text of its own) and a `QLabel` (`runProgressLabel`) reading
+`run_progress.py`, `RunProgress`, built by `PtsMainWindow` as `run_progress` at the top of
+the right-hand pane, over `CenterContent` and level with the Run | Summary tabs. A
+`QProgressBar` (`runProgressBar`, 8 px high, stretched across the pane, no text of its own)
+and a `QLabel` (`runProgressLabel`) at its right end reading
 `progress_text(done, total)` — `6 / 15 (40 %)`, the percentage rounded down.
 
 **GUI only.** No message was added and CORE is not involved: the total comes from the
@@ -1462,7 +1478,7 @@ icon colour, `icon_disabled` when greyed, and its tooltip says why (`No recipe i
 
 | What | Back to |
 |---|---|
-| GUI state | `current_recipe`, `_requested_recipe_path`, `_loaded_recipe_path`, `_recipe_yaml`, `_recipe_text`, `_run_outcomes`, `_running_recipe_name`, `report_dir` and a pending start all cleared; `_set_run_state(IDLE)` puts the status word, the pause flag and the greyed menus back |
+| GUI state | `current_recipe`, `_requested_recipe_path`, `_loaded_recipe_path`, `_recipe_yaml`, `_recipe_text`, `_run_outcomes`, `_running_recipe_name`, `report_path` and a pending start all cleared; `_set_run_state(IDLE)` puts the status word, the pause flag and the greyed menus back |
 | Top bar | `TopBarContent.show_recipe_unloaded()` — Start / Pause / Stop / Recipe / Close greyed, run metadata cleared; Open stays enabled |
 | Left pane | `step_table.clear()` (no rows, popup closed), `run_progress.clear()` (hidden), results emptied, pulse stopped, `run_stack` on the idle logo, the Run tab open |
 | Centre | `center.cancel_pending()` + `set_recipe(None)` (the header's clock stops) + `show_idle()` |
@@ -1617,7 +1633,7 @@ then forgets the streams and the run folder.
 | When | The picture area shows |
 |---|---|
 | No run (no recipe, or loaded and not yet run) | the CERN logo; no step card |
-| After a run | the logo marked "TESTS PASSED" (`CERN_Logo_passed.png`: PASS, DONE) or "TESTS FAILED" (`CERN_Logo_failed.png`: FAIL, ERROR, STOP); SKIP keeps the plain logo — `center_view.run_result_image()`. Under it, `InteractionPanel.run_counts_row`: Summary-tab `SummaryBadge`s for TOTAL and `interaction_panel.END_OF_RUN_COUNTS` (PASS, FAIL, DONE, SKIP, ERROR — zeros shown, STOP left out), from `RunDisplay.counts` (no group rows; TOTAL counts every verdict, STOP included), handed over by `run_finished()` through `set_run_result(image, counts)`; visible exactly while that logo is (`_refresh_run_counts()`, `is_showing_run_counts()`), so a look-back hides it. It stays until the next run starts or a recipe is loaded or unloaded (`InteractionPanel.set_run_result(None)`). No step card |
+| After a run | the logo marked "TESTS PASSED" (`CERN_Logo_passed.png`: PASS, DONE) or "TESTS FAILED" (`CERN_Logo_failed.png`: FAIL, ERROR, STOP); SKIP keeps the plain logo — `center_view.run_result_image()`. Above it, on the left, `InteractionPanel.run_info_label`: "Recipe: {name}" over "Run time: {elapsed_text}" (`interaction_panel.run_info_text()`; the run time is measured by `CenterContent.run_finished(result, recipe_name)` from `RunDisplay.run_started_at`), shown and hidden with the badges. Under it, on the left too, `InteractionPanel.run_counts_row`: Summary-tab `SummaryBadge`s for TOTAL and `interaction_panel.END_OF_RUN_COUNTS` (in the order TOTAL, PASS, DONE, SKIP, FAIL, ERROR — zeros shown, STOP left out), from `RunDisplay.counts` (no group rows; TOTAL counts every verdict, STOP included), handed over by `run_finished()` through `set_run_result(image, counts)`; visible exactly while that logo is (`_refresh_run_counts()`, `is_showing_run_counts()`), so a look-back hides it. It stays until the next run starts or a recipe is loaded or unloaded (`InteractionPanel.set_run_result(None)`). No step card |
 | A question with its own picture is open | that picture — the run's view comes back once it is answered (`CenterContent._answer()`), a graph caught up (the stream kept recording); the step card stays on the step that asks |
 | A question without a picture is open | the run's view stays (its picture, its graph, or none) — `CenterContent._question_shown()` |
 | A run, a graph applies (rule above) | the live graph of that stream, under the step card; `Waiting for stream <name>` until its file exists |

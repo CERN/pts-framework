@@ -85,7 +85,9 @@ class LogPanel(QPlainTextEdit):
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setFixedHeight(160)
+        # The splitter above it sets the height (center_view.py); this keeps a
+        # few lines readable however far the boundary is dragged down.
+        self.setMinimumHeight(60)
         # The style hint is what makes this work off Windows. Courier New is a
         # Microsoft font: on a Linux bench without msttcorefonts Qt finds no such
         # family and falls back to the default *proportional* face, which loses

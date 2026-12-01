@@ -779,3 +779,15 @@ def test_the_html_shows_the_environment(tmp_path):
     html_text = the_one(report.run_dir, ".html").read_text(encoding="utf-8")
     assert html.escape(platform.node()) in html_text
     assert html.escape(platform.python_version()) in html_text
+
+
+def test_the_report_verdict_colours_are_the_guis():
+    """The page's --<verdict> / --<verdict>-bg pairs are the GUI's light chips."""
+    from pypts.hmi.gui.palette import LIGHT_VERDICTS
+    from pypts.report.html_report import PAGE_CSS
+
+    for result_type in ResultType:
+        chip = LIGHT_VERDICTS[result_type.name]
+        name = result_type.name.lower()
+        assert f"--{name}: {chip.text.lower()};" in PAGE_CSS
+        assert f"--{name}-bg: {chip.background.lower()};" in PAGE_CSS

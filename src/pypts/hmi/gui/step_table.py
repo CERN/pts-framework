@@ -123,6 +123,28 @@ _POINTER_CHECK_MS = 100
 _CORRIDOR_SLACK = 12
 
 
+def step_numbers(depths: list[int]) -> list[str]:
+    """
+    The row numbers the vertical header shows, from each row's depth, in order:
+    1, 2, 2.1, 2.2, 2.2.1, 3 - a row's number is its parent's, then its place
+    among its siblings. So folding a group does not make the numbers skip.
+    """
+    numbers = []
+    #: The place at each level of the row before, from the top level down.
+    places: list[int] = []
+    for depth in depths:
+        if len(places) > depth:
+            del places[depth + 1 :]
+            places[depth] += 1
+        else:
+            # One level deeper than the row before - or more, which a
+            # well-formed summary never sends; each missing level counts as 1.
+            while len(places) <= depth:
+                places.append(1)
+        numbers.append(".".join(str(place) for place in places))
+    return numbers
+
+
 def _name_text(name: str, depth: int, is_group: bool, expanded: bool) -> str:
     """
     What a name cell shows: indented by depth, a group with its arrow.
@@ -289,6 +311,9 @@ class StepTableContent(QWidget):
         self.stop_hover()
         self.hide_yaml_popup()
         self.table.setRowCount(len(sequence.steps))
+        depths = [step.depth for step in sequence.steps]
+        for row, number in enumerate(step_numbers(depths)):
+            self.table.setVerticalHeaderItem(row, QTableWidgetItem(number))
         for row, step in enumerate(sequence.steps):
             name_item = read_only(QTableWidgetItem(step.step_name))
             name_item.setData(Qt.ItemDataRole.UserRole, str(step.step_id))
@@ -348,6 +373,10 @@ class StepTableContent(QWidget):
 
     def toggle_row(self, row: int) -> None:
         self.set_expanded(row, not self.is_expanded(row))
+
+    def has_groups(self) -> bool:
+        """Whether any row folds - what the Fold all / Unfold all buttons need."""
+        return any(self.is_group_row(row) for row in range(self.table.rowCount()))
 
     def expand_all(self) -> None:
         self._set_all_expanded(True)

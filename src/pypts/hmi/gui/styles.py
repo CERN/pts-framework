@@ -321,6 +321,31 @@ QPushButton#logLevelButton {{
     font-size: 10px;
     font-weight: 600;
 }}
+QPushButton#foldButton {{
+    background-color: transparent;
+    color: {palette.text_muted};
+    border: 1px solid {palette.button_border};
+    border-radius: 8px;
+    padding: 2px 10px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QPushButton#foldButton:hover {{
+    border: 1px solid {palette.brand_accent};
+}}
+QPushButton#foldButton:disabled {{
+    color: {palette.toolbutton_disabled};
+    border: 1px solid {palette.toolbutton_disabled};
+}}
+QPushButton#logPinButton {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 1px 3px;
+}}
+QPushButton#logPinButton:hover {{
+    border: 1px solid {palette.brand_accent};
+}}
 QPushButton#logLevelButton:hover {{
     border: 1px solid {palette.brand_accent};
 }}
@@ -463,6 +488,9 @@ QStatusBar {{
 QSplitter::handle {{
     background-color: {palette.border};
     width: 1px;
+}}
+QSplitter::handle:vertical {{
+    height: 4px;
 }}
 QAbstractScrollArea {{
     background-clip: padding;

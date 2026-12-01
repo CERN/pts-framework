@@ -8,15 +8,15 @@ The PySide6 frontend: the operator screen.
 Layout:
 
   QMenuBar  File / Edit / View / About
-  QToolBar  Open | Close | Recipe | Start | Pause | Stop | Report  ··· run metadata
+  QToolBar  Open | Close | Recipe | Start | Pause | Stop | Report | Folder  ··· run metadata
             (each icon with a small label under it; no sequence chooser)
-  recipe_label                                  run_progress
+  recipe_label
   ┌────────────────────────┬──────────────────────────────┐
-  │ [ Run | Summary ] (52%)│ CenterContent (48%)          │
-  │  Run: run_stack        │  InteractionPanel            │
-  │   idle logo, then      │  LogPanel                    │
-  │   StepTable            │                              │
-  │  Summary: SummaryPanel │                              │
+  │ [ Run | Summary ] (52%)│ run_progress (full width)    │
+  │  Run: run_stack        │ CenterContent (48%)          │
+  │   idle logo, then      │  InteractionPanel            │
+  │   StepTable            │  ── draggable boundary ──    │
+  │  Summary: SummaryPanel │  LogPanel (pin: fold away)   │
   └────────────────────────┴──────────────────────────────┘
   QStatusBar  status label
 
@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QPushButton,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -202,49 +203,24 @@ def log_filter_settings() -> dict[str, bool]:
         return shown
 
 
+#: The buttons right of the Run | Summary tabs.
+FOLD_ALL_TEXT = "Fold all"
+UNFOLD_ALL_TEXT = "Unfold all"
+
+
 def _nothing_to_disconnect() -> None:
     """Stands in for the OS theme sync's disconnect when the theme is fixed."""
 
 
-#: The order the step counts are listed in after a run: verdicts first.
-_SUMMARY_ORDER = (
-    ResultType.PASS,
-    ResultType.FAIL,
-    ResultType.ERROR,
-    ResultType.DONE,
-    ResultType.SKIP,
-    ResultType.STOP,
-)
-
-
-def run_summary(
-    recipe_name: str, result: ResultType, outcomes: tuple[StepOutcome, ...]
-) -> str:
+def run_summary(recipe_name: str, result: ResultType) -> str:
     """
-    What the label above the step table says once a run is over: how it ended,
-    then how many steps ended which way - "Done - demo: FAIL" over
-    "5 steps: 3 PASS, 1 FAIL, 1 SKIP", or "Stopped - demo" when the operator
-    stopped it.
+    What the label above the step table says once a run is over: "Done - demo",
+    or "Stopped - demo" when the operator stopped it. The verdict and the counts
+    are in the picture area (InteractionPanel.set_run_result()).
     """
-    counts = []
-    for result_type in _SUMMARY_ORDER:
-        count = 0
-        for outcome in outcomes:
-            if outcome.result == result_type:
-                count += 1
-        if count:
-            counts.append(f"{count} {result_type.name}")
-
-    if len(outcomes) == 1:
-        steps = f"1 step: {counts[0]}"
-    elif outcomes:
-        steps = f"{len(outcomes)} steps: {', '.join(counts)}"
-    else:
-        steps = "no steps ran"
-
     if result == ResultType.STOP:
-        return f"Stopped - {recipe_name}\n{steps}"
-    return f"Done - {recipe_name}: {result.name}\n{steps}"
+        return f"Stopped - {recipe_name}"
+    return f"Done - {recipe_name}"
 
 
 def gui_main(
@@ -416,14 +392,7 @@ class PtsMainWindow(QMainWindow):
 
         self.recipe_label = QLabel("No recipe loaded")
         self.recipe_label.setObjectName("recipeLabel")
-        # The run progress bar shares the label's row, at the window's right
-        # edge, so it neither moves with the label's text nor takes a row.
-        self.run_progress = RunProgress()
-        label_row = QHBoxLayout()
-        label_row.setContentsMargins(0, 0, 0, 0)
-        label_row.addWidget(self.recipe_label, stretch=1)
-        label_row.addWidget(self.run_progress, alignment=Qt.AlignmentFlag.AlignVCenter)
-        body_layout.addLayout(label_row)
+        body_layout.addWidget(self.recipe_label)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
@@ -445,17 +414,52 @@ class PtsMainWindow(QMainWindow):
         left_layout = QVBoxLayout(left_pane)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
-        left_layout.addWidget(self.view_tabs)
+        # Right of the tabs, at the pane's right edge: fold or unfold every
+        # group of the step table at once. Greyed while no row folds
+        # (refresh_fold_buttons()).
+        self.fold_all_button = QPushButton(FOLD_ALL_TEXT)
+        self.fold_all_button.setObjectName("foldButton")
+        self.fold_all_button.setToolTip("Fold every group of the step table.")
+        self.fold_all_button.clicked.connect(lambda _checked=False: step_table.collapse_all())
+        self.unfold_all_button = QPushButton(UNFOLD_ALL_TEXT)
+        self.unfold_all_button.setObjectName("foldButton")
+        self.unfold_all_button.setToolTip("Unfold every group of the step table.")
+        self.unfold_all_button.clicked.connect(lambda _checked=False: step_table.expand_all())
+        tab_row = QHBoxLayout()
+        tab_row.setContentsMargins(0, 0, 0, 0)
+        tab_row.setSpacing(6)
+        tab_row.addWidget(self.view_tabs)
+        tab_row.addStretch(1)
+        tab_row.addWidget(self.fold_all_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+        tab_row.addWidget(self.unfold_all_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+        self.refresh_fold_buttons()
+        left_layout.addLayout(tab_row)
         left_layout.addWidget(self.left_stack, stretch=1)
 
+        # Right pane: the run progress bar across its whole width, level with
+        # the tabs on the left, over the center content.
+        self.run_progress = RunProgress()
+        right_pane = QWidget()
+        right_layout = QVBoxLayout(right_pane)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(6)
+        right_layout.addWidget(self.run_progress)
+        right_layout.addWidget(center, stretch=1)
+
         splitter.addWidget(left_pane)
-        splitter.addWidget(center)
+        splitter.addWidget(right_pane)
         splitter.setStretchFactor(0, 52)
         splitter.setStretchFactor(1, 48)
 
         body_layout.addWidget(splitter, stretch=1)
         central_layout.addWidget(body, stretch=1)
         self.setCentralWidget(central)
+
+    def refresh_fold_buttons(self) -> None:
+        """Fold all / Unfold all are usable exactly while some row of the table folds."""
+        available = self.step_table.has_groups()
+        self.fold_all_button.setEnabled(available)
+        self.unfold_all_button.setEnabled(available)
 
     # --- Menu ------------------------------------------------------------------
 
@@ -653,7 +657,8 @@ class GUI(HmiClient):
             on_start=self._start_or_resume,
             on_stop=self.stop_sequence,
             on_pause=self._pause,
-            on_open_report=self.open_report_folder,
+            on_open_report=self.open_report,
+            on_open_report_folder=self.open_report_folder,
             on_preview=self.show_recipe_preview,
             on_unload=self.unload_recipe,
         )
@@ -727,6 +732,9 @@ class GUI(HmiClient):
             lambda _step_id: self.outside_click_watcher.watch()
         )
 
+        #: The last run's HTML report, once ReportReady names it.
+        self.report_path: str | None = None
+        #: The folder holding it - what the Folder button opens; None with it.
         self.report_dir: str | None = None
 
         #: The run the Summary tab sums up - the last one, until an unload.
@@ -1107,6 +1115,7 @@ class GUI(HmiClient):
                     sequence, self._recipe_yaml.get(sequence_name, ())
                 )
                 self.window.run_progress.show_sequence(sequence)
+                self.window.refresh_fold_buttons()
                 self.window.run_stack.setCurrentWidget(self.step_table)
                 self.window.show_tab(TAB_RUN)
                 return
@@ -1180,7 +1189,7 @@ class GUI(HmiClient):
         to a fresh run log.
 
         Everything the GUI kept about the recipe goes - the path, the step
-        sources, the text, the last run's results and report folder. The
+        sources, the text, the last run's results and report. The
         recents list stays: it is the operator's history, not the recipe's.
         """
         log.debug("RecipeUnloaded received.")
@@ -1194,13 +1203,14 @@ class GUI(HmiClient):
         self._recipe_text = ""
         self._run_outcomes = []
         self._running_recipe_name = ""
-        self.report_dir = None
+        self._set_report_path(None)
         # With current_recipe gone, this also greys the unload action again.
         self._set_run_state(RunState.IDLE)
 
         self.recipe_preview.hide()
         self.top_bar.show_recipe_unloaded()
         self.step_table.clear()
+        self.window.refresh_fold_buttons()
         self.window.run_progress.clear()
         self.center.cancel_pending()
         self.center.set_recipe(None)
@@ -1229,6 +1239,8 @@ class GUI(HmiClient):
         self._run_outcomes = []
         self._running_recipe_name = recipe_name
         self.top_bar.show_run_started()
+        # This run's report is not written yet; the last one's is not this run's.
+        self._set_report_path(None)
         self.step_table.set_running(True)
         self.step_table.reset_to_pending()
         self.window.run_progress.reset()
@@ -1252,7 +1264,7 @@ class GUI(HmiClient):
     def show_run_finished(self, result: ResultType, outcomes: tuple[StepOutcome, ...]) -> None:
         self.step_table.set_running(False)
         self.top_bar.show_run_finished()
-        self.center.run_finished(result)
+        self.center.run_finished(result, self._running_recipe_name)
         if self.run_record is not None:
             self.run_record.finish(result, outcomes, time.monotonic())
             self.window.summary_panel.refresh()
@@ -1260,7 +1272,7 @@ class GUI(HmiClient):
             # Not switched to: the Summary tab pulses until it is opened.
             self.window.view_tabs.start_pulse(TAB_SUMMARY)
         self.window.recipe_label.setText(
-            run_summary(self._running_recipe_name, result, outcomes)
+            run_summary(self._running_recipe_name, result)
         )
         # A pause that lapsed, or a hold ended by Stop, is over with the run.
         if result == ResultType.STOP:
@@ -1306,7 +1318,7 @@ class GUI(HmiClient):
             self.window.summary_panel.refresh()
 
     def show_report_ready(self, event: ReportReady) -> None:
-        self.report_dir = event.report_dir
+        self._set_report_path(event.report_path, event.report_dir)
         if self.run_record is not None:
             self.run_record.report_ready(event)
             self.window.summary_panel.refresh()
@@ -1666,13 +1678,18 @@ class GUI(HmiClient):
         self.recent_recipes.clear()
         log.info("The operator cleared the recent recipes list.")
 
+    def _set_report_path(self, path: str | None, folder: str | None = None) -> None:
+        """The report the report button opens, and its folder; None greys the button."""
+        self.report_path = path
+        self.report_dir = folder
+        self.top_bar.set_report_available(path is not None)
+
     @catch_and_report_errors()
     def open_report_folder(self) -> None:
         """
-        The report button: this run's own folder once there is one, the reports
-        root before that - the operator browses old runs without finishing a new
-        one. Decorated to report and continue: a file manager that will not open
-        must not take the window with it.
+        The Folder button: the last run's folder once a report names one, the
+        reports root before that - old runs are browsable without finishing a
+        new one. Decorated to report and continue, like open_report().
         """
         if self.report_dir is not None:
             folder = Path(self.report_dir)
@@ -1689,12 +1706,33 @@ class GUI(HmiClient):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     @catch_and_report_errors()
+    def open_report(self) -> None:
+        """
+        The report button: the last run's HTML report, in the browser. The
+        button is greyed while there is none (`_set_report_path()`). A report
+        deleted since is a warning. Decorated to report and continue: a browser
+        that will not open must not take the window with it.
+        """
+        if self.report_path is None:
+            return
+        target = Path(self.report_path)
+        if not target.is_file():
+            report_problem(
+                self,
+                f"There is no report to open: {target}",
+                severity=ErrorSeverity.WARNING,
+                operation="open_report",
+            )
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
+    @catch_and_report_errors()
     def open_run_file(self, path: str) -> None:
         """
         An Open button on the Summary tab: the report in the browser, the CSV
         and the run log in whatever this machine opens them with, the folder
         in the file manager. One that is gone, or that nothing opens, is a
-        warning. Decorated to report and continue, like open_report_folder().
+        warning. Decorated to report and continue, like open_report().
         """
         target = Path(path)
         if not target.exists():

@@ -643,7 +643,7 @@ class Core:
                 log.debug("CORE relaying the generated report at %s.", path)
                 self.to_hmi.send(StatusChanged(f"Report generated: {path}"))
                 # The structured sibling of the status line: the paths a
-                # frontend can wire an "open report folder" control to.
+                # frontend can wire an "open report" control to.
                 self.to_hmi.send(
                     ReportReady(report_path=path, report_dir=str(Path(path).parent))
                 )

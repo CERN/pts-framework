@@ -146,9 +146,11 @@ to the front.</em> CLI and headless runs are not affected.</p>
 <h3>Running a recipe</h3>
 <ol>
   <li><strong>Open</strong> (toolbar, or <em>File → Open Recipe</em>) and pick a <code>.yml</code>
-      file. The step table fills in, and the window title shows the recipe name.</li>
+      file. The step table fills in, and the window title shows the recipe name. The numbers
+      at the left of the table follow the recipe's structure: the main sequence's steps are
+      1, 2, 3…, the steps inside step 2 are 2.1, 2.2…, and so on.</li>
   <li><strong>Start</strong>. Each row goes <em>Pending → Running... → verdict</em>.
-      The small green bar at the right of the line above the table shows how far the run
+      The green bar across the top of the right-hand panel shows how far the run
       is, e.g. <code>6 / 15 (40 %)</code>. It counts every step, including the steps inside
       groups and skipped ones, but not the group rows themselves. It keeps its final value
       when the run ends, and starts again from 0 on the next run.</li>
@@ -179,8 +181,9 @@ to the front.</em> CLI and headless runs are not affected.</p>
 <p><strong>Groups in the step table.</strong> A row with a small triangle
 (<code>&#x25B8;</code>) is a <code>Sequence</code> step: a group of steps from another
 sequence of the recipe. Groups start folded. Click the group's name (or double-click the row)
-to unfold it and see its steps, indented under it; click again to fold it. Right-click the
-table for <em>Expand all</em> / <em>Collapse all</em>. A folded group still gets its result
+to unfold it and see its steps, indented under it; click again to fold it. <strong>Fold all</strong>
+and <strong>Unfold all</strong>, at the right of the Run / Summary tabs, fold or unfold every group
+at once (also on the table's right-click menu as <em>Collapse all</em> / <em>Expand all</em>). A folded group still gets its result
 during a run, and so do the steps inside it; nothing unfolds by itself.</p>
 
 <p><strong>Opening the files behind a step.</strong> Right-click a step in the table:
@@ -216,12 +219,14 @@ sequence. (A program that opens the GUI through the API can still name another o
   <tr><td>Stop</td><td>Aborts the run once the current step has finished. Steps that didn't run
       are recorded <code>SKIP</code> ("Not run: the run was stopped by the operator."), the teardown
       steps still run, and the run ends <code>STOP</code>.</td></tr>
-  <tr><td>Report (next to Stop)</td><td>Opens this run's report folder, or the reports folder if
-      there hasn't been a run yet.</td></tr>
+  <tr><td>Report (next to Stop)</td><td>Opens the last run's HTML report in the browser. Greyed out
+      until a run has written its report, and again while the next run is on.</td></tr>
+  <tr><td>Folder (next to Report)</td><td>Opens the last run's folder (its report, CSV and run
+      log), or the folder holding every report if there isn't one yet.</td></tr>
 </table></div>
-<p>When a run ends, the label above the step table shows a summary, e.g.
-<em>Done - demo: FAIL</em> / <em>5 steps: 3 PASS, 1 FAIL, 1 SKIP</em>, or
-<em>Stopped - demo</em> if you stopped it. The status bar at the bottom just names the
+<p>When a run ends, the label above the step table says <em>Done - demo</em>, or
+<em>Stopped - demo</em> if you stopped it; the result and the counts are in the right-hand
+panel. The status bar at the bottom just names the
 state: Idle, Running, Pausing, Paused, Finished or Stopped.</p>
 <p>Hover over any button to see what it does, or why it's greyed out.
 Hover over a step's result to see why it failed (if it did) and the values it measured.
@@ -249,9 +254,10 @@ question is waiting, the panel shows the question's own picture; a question with
 the run's picture, if any, where it is. Outside a run there is no step card, just the CERN
 logo. When a run ends, the logo says how: <strong>TESTS PASSED</strong> (PASS or
 DONE) or <strong>TESTS FAILED</strong> (FAIL, ERROR or Stop); a run where every step was skipped
-shows the plain logo. Under it, a row of badges counts the steps: <strong>TOTAL</strong>,
-<strong>PASS</strong>, <strong>FAIL</strong>, <strong>DONE</strong>, <strong>SKIP</strong> and
-<strong>ERROR</strong>, as on the Summary tab. That stays until the next run starts or a recipe is opened or unloaded.</p>
+shows the plain logo. Above it, on the left, the recipe's name and the run time; under those,
+also on the left, a row of badges counts the steps: <strong>TOTAL</strong>, <strong>PASS</strong>,
+<strong>DONE</strong>, <strong>SKIP</strong>, <strong>FAIL</strong> and <strong>ERROR</strong>,
+as on the Summary tab. That stays until the next run starts or a recipe is opened or unloaded.</p>
 <p><strong>"No image available"</strong> means the recipe names a picture that isn't on disk,
 or a file that isn't a picture. Under it, the panel says which file it looked for (the full
 path, which you can select and copy) and what to check: <code>image_path</code> in the
@@ -292,6 +298,11 @@ lines back. The buttons are saved in <code>config.ini</code> (<code>[gui] log_sh
 <code>log_show_info</code>, <code>log_show_warning</code>, <code>log_show_error</code>) and also appear in
 <em>Edit → Settings → Logging</em>. Long lines wrap to the width of the panel, so there
 is no sideways scrolling.</p>
+<p>Drag the boundary between the picture and the log up or down to give the log more or less
+room. The <strong>pin</strong> icon at the right of the log's title pins the log down: it folds
+away so only its title row stays, and the pin is filled. Click the pin again to bring the log
+back at the height it had. Neither is saved:
+PyPTS always opens with the log shown at its usual height.</p>
 <p>A small <strong>warning</strong> icon appears next to LOG OUTPUT as soon as a warning
 reaches the log, and becomes an <strong>error</strong> icon once an error does, even when
 those lines are hidden. It stays until the panel is emptied, which happens when you unload
