@@ -138,6 +138,10 @@ the window.</p>
 </table></div>
 
 <h2 id="gui">5. GUI mode</h2>
+<p>There is one PyPTS window per user. Starting PyPTS again while it is already open, even
+minimised or hidden behind other windows, brings the open window to the front instead of
+starting a second one. The console says <em>PyPTS is already running: its window was brought
+to the front.</em> CLI and headless runs are not affected.</p>
 
 <h3>Running a recipe</h3>
 <ol>
@@ -245,7 +249,9 @@ question is waiting, the panel shows the question's own picture; a question with
 the run's picture, if any, where it is. Outside a run there is no step card, just the CERN
 logo. When a run ends, the logo says how: <strong>TESTS PASSED</strong> (PASS or
 DONE) or <strong>TESTS FAILED</strong> (FAIL, ERROR or Stop); a run where every step was skipped
-shows the plain logo. That stays until the next run starts or a recipe is opened or unloaded.</p>
+shows the plain logo. Under it, a row of badges counts the steps: <strong>TOTAL</strong>,
+<strong>PASS</strong>, <strong>FAIL</strong>, <strong>DONE</strong>, <strong>SKIP</strong> and
+<strong>ERROR</strong>, as on the Summary tab. That stays until the next run starts or a recipe is opened or unloaded.</p>
 <p><strong>"No image available"</strong> means the recipe names a picture that isn't on disk,
 or a file that isn't a picture. Under it, the panel says which file it looked for (the full
 path, which you can select and copy) and what to check: <code>image_path</code> in the
@@ -324,7 +330,8 @@ everything is saved, and only stays open to tell you about a setting that could 
 
 <h3>Engineering mode</h3>
 <p><em>Edit → Engineering Mode</em> lets you run part of a recipe. While it is on, the status
-bar says <strong>ENGINEERING MODE</strong> and the window title ends in
+bar says <strong>ENGINEERING MODE</strong>, the right end of the toolbar says
+<strong>With great engineering mode comes great responsibility</strong> in red, and the window title ends in
 <strong>[ENGINEERING MODE]</strong> (so the taskbar shows it too), a click in the step table picks rows instead of
 showing the step on the right, resting on a step no longer opens its YAML, and a group folds and
 unfolds by double-click. It lasts until you

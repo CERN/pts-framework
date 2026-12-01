@@ -213,10 +213,9 @@ what they produce.
 | `HEARTBEAT_FATAL_S` | `utilities/heartbeat_manager.py` | 15.0 s | Silence that takes the crash close |
 | `CLOSE_WAIT_S` | `core/hal_link.py` | 5.0 s | The longest `HalLink.close()` waits for a startup connect still running |
 | `FINISH_WAIT_S` | `core/hal_link.py` | 20.0 s | The longest `HalLink.finish()`, after the loop, waits for a connect still running after `close()` |
+| `LOOP_SLEEP_S` | `core/core.py` | 0.1 s | The main loop's sleep per tick — the most a hop through CORE waits; inboxes drain in batches, so throughput is unaffected (was 10 ms until 2026-12-01) |
 
 No shutdown deadline: neither close has one. The launcher's `CORE_SHUTDOWN_TIMEOUT_S` (`launcher.md`) is the last resort for a wedged CORE.
-
-The main loop sleeps 10 ms per tick (a literal in `main_loop()`, not a constant).
 
 ## Adding to the routing table
 

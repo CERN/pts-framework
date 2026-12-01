@@ -226,21 +226,21 @@ class RunHeader(QWidget):
         self._dark = dark
         palette = get_palette(dark)
         self.heading_label.setStyleSheet(
-            f"font-size:11px; font-weight:600; color:{palette.section_label};"
+            f"font-size:13px; font-weight:600; color:{palette.section_label};"
         )
-        self.step_label.setStyleSheet(f"font-size:16px; font-weight:600; color:{palette.text};")
-        self.description_label.setStyleSheet(f"font-size:12px; color:{palette.text_muted};")
-        self.info_label.setStyleSheet(f"font-size:11px; color:{palette.text_muted};")
-        self.results_label.setStyleSheet(f"font-size:12px; color:{palette.text};")
+        self.step_label.setStyleSheet(f"font-size:18px; font-weight:600; color:{palette.text};")
+        self.description_label.setStyleSheet(f"font-size:14px; color:{palette.text_muted};")
+        self.info_label.setStyleSheet(f"font-size:13px; color:{palette.text_muted};")
+        self.results_label.setStyleSheet(f"font-size:14px; color:{palette.text};")
         failed = palette.verdicts["FAIL"]
         self.error_label.setStyleSheet(
-            f"font-size:12px; color:{failed.text}; background-color:{failed.background};"
+            f"font-size:14px; color:{failed.text}; background-color:{failed.background};"
             "border-radius:4px; padding:2px 8px;"
         )
         self.steps_heading_label.setStyleSheet(
-            f"font-size:11px; font-weight:600; color:{palette.section_label};"
+            f"font-size:13px; font-weight:600; color:{palette.section_label};"
         )
-        self.steps_label.setStyleSheet("font-size:12px; background:transparent;")
+        self.steps_label.setStyleSheet("font-size:14px; background:transparent;")
         self._paint_chip()
         if self._review is not None:
             # The steps list carries its colours in its text.
@@ -398,6 +398,6 @@ class RunHeader(QWidget):
             return
         chip = get_palette(self._dark).verdicts.get(self._chip_key, UNKNOWN_VERDICT)
         self.state_label.setStyleSheet(
-            f"font-size:12px; font-weight:600; color:{chip.text};"
+            f"font-size:14px; font-weight:600; color:{chip.text};"
             f"background-color:{chip.background}; border-radius:4px; padding:2px 10px;"
         )

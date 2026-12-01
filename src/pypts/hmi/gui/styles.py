@@ -425,6 +425,12 @@ QLabel#engineeringLabel {{
     color: {palette.danger};
     padding-right: 10px;
 }}
+QLabel#engineeringBanner {{
+    font-size: 13px;
+    font-weight: 600;
+    color: {palette.danger};
+    padding-right: 12px;
+}}
 QLabel#versionLabel {{
     font-size: 10px;
     color: {palette.text_muted};

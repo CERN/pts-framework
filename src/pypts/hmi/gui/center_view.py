@@ -31,8 +31,8 @@ picture of its own owns the picture area while it is open, and the run's view
 (a graph caught up) comes back when it is answered; a question without one
 leaves the run's view where it is. Outside a run there is no card and the area
 shows the logo - or, once a run has ended, the logo marked "TESTS PASSED" or
-"TESTS FAILED" until the next run or another recipe; the run's graph is torn
-down when it ends.
+"TESTS FAILED", with the run's verdict counts in badges under it, until the
+next run or another recipe; the run's graph is torn down when it ends.
 
 **Looking back at a step** (gui.md §19): a click on a step's name or Result
 during or after a run puts that step in the card, marked LOOKING BACK, with
@@ -355,7 +355,7 @@ class CenterContent(QWidget):
         self.interaction.run_header.stop()
         self.cancel_pending()
         self.show_idle()
-        self.interaction.set_run_result(run_result_image(result))
+        self.interaction.set_run_result(run_result_image(result), dict(self.run_display.counts))
 
     def sequence_started(self, sequence_name: str) -> None:
         self.run_display.sequence_started(sequence_name)

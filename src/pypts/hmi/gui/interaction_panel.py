@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pypts.hmi.gui.palette import get_palette
+from pypts.hmi.gui.palette import UNKNOWN_VERDICT, get_palette
 from pypts.hmi.gui.resources import (
     RUN_FAILED_IMAGE,
     RUN_PASSED_IMAGE,
@@ -33,6 +33,18 @@ from pypts.hmi.gui.resources import (
 from pypts.hmi.gui.run_display import RunDisplay, StepReview
 from pypts.hmi.gui.run_header import RunHeader
 from pypts.hmi.gui.stream_graph import StreamGraph
+from pypts.hmi.gui.summary_panel import SummaryBadge
+from pypts.messages.common_messages import ResultType
+
+#: The verdicts counted under the end-of-run logo, after TOTAL. STOP is left
+#: out: a stopped run says so on its logo.
+END_OF_RUN_COUNTS = (
+    ResultType.PASS,
+    ResultType.FAIL,
+    ResultType.DONE,
+    ResultType.SKIP,
+    ResultType.ERROR,
+)
 
 #: The button every prompt carries beyond the recipe's own options, so the
 #: operator is never trapped in front of a question they cannot answer. It is
@@ -107,6 +119,9 @@ class InteractionPanel(QWidget):
         # What the idle picture says about the last run: None (the plain logo),
         # RUN_PASSED_IMAGE or RUN_FAILED_IMAGE. Set by set_run_result().
         self._run_result_image: str | None = None
+        # The last run's verdict counts, shown under its logo; None outside
+        # that time. Set by set_run_result().
+        self._run_counts: dict[ResultType, int] | None = None
         self._selected_button_index = -1
         self._current_image_path: str | None = None
         self._mode = "idle"
@@ -157,6 +172,24 @@ class InteractionPanel(QWidget):
         )
         self.missing_image_label.setVisible(False)
         self._inner.addWidget(self.missing_image_label)
+
+        # Under the end-of-run logo: TOTAL and the END_OF_RUN_COUNTS, as the
+        # Summary tab draws them. Shown exactly while that logo is on screen.
+        self.run_counts_row = QWidget()
+        counts_layout = QHBoxLayout(self.run_counts_row)
+        counts_layout.setContentsMargins(0, 0, 0, 0)
+        counts_layout.setSpacing(8)
+        counts_layout.addStretch()
+        self.total_badge = SummaryBadge("TOTAL")
+        counts_layout.addWidget(self.total_badge)
+        self.count_badges: dict[ResultType, SummaryBadge] = {}
+        for result_type in END_OF_RUN_COUNTS:
+            badge = SummaryBadge(result_type.name)
+            self.count_badges[result_type] = badge
+            counts_layout.addWidget(badge)
+        counts_layout.addStretch()
+        self.run_counts_row.setVisible(False)
+        self._inner.addWidget(self.run_counts_row)
 
         self.message_label = QLabel()
         self.message_label.setWordWrap(True)
@@ -267,6 +300,11 @@ class InteractionPanel(QWidget):
         )
         self.path_hint_label.setStyleSheet(f"font-size:11px; color:{palette.text_muted};")
         self.missing_image_label.setStyleSheet(f"font-size:12px; color:{palette.text};")
+        for result_type, badge in self.count_badges.items():
+            chip = palette.verdicts.get(result_type.name, UNKNOWN_VERDICT)
+            badge.set_colors(chip.background, chip.text)
+        # TOTAL is not a verdict: the highlight, as on the Summary tab.
+        self.total_badge.set_colors(palette.menu_highlight, palette.menu_highlight_text)
         self._refresh_visual()
 
     def set_idle(self):
@@ -415,13 +453,32 @@ class InteractionPanel(QWidget):
         """The picture area shows `image_path`; None shows the logo."""
         self._set_image_from_path(image_path)
 
-    def set_run_result(self, result_image: str | None):
+    def set_run_result(
+        self, result_image: str | None, counts: dict[ResultType, int] | None = None
+    ):
         """
         What the idle picture shows instead of the plain logo:
-        `RUN_PASSED_IMAGE`, `RUN_FAILED_IMAGE`, or None for the logo itself.
+        `RUN_PASSED_IMAGE`, `RUN_FAILED_IMAGE`, or None for the logo itself -
+        and `counts`, the run's verdict counts, in badges under it; None for none.
         """
         self._run_result_image = result_image
+        self._run_counts = counts
+        if counts is not None:
+            total = 0
+            for count in counts.values():
+                total += count
+            self.total_badge.update_count(total)
+            for result_type, badge in self.count_badges.items():
+                badge.update_count(counts.get(result_type, 0))
         self._refresh_visual()
+
+    def is_showing_run_counts(self) -> bool:
+        """Logical state, like is_idle(): not Qt visibility of an unshown window."""
+        return not self.run_counts_row.isHidden()
+
+    def _refresh_run_counts(self):
+        """The badges are on screen exactly with the logo, after a run."""
+        self.run_counts_row.setVisible(self._run_counts is not None and self.is_showing_logo())
 
     def run_result_shown(self) -> str | None:
         """The end-of-run picture on screen now, or None when it is not one."""
@@ -443,6 +500,7 @@ class InteractionPanel(QWidget):
         self._current_image_path = None
         self.image_label.setVisible(False)
         self._refresh_missing_image_text()
+        self._refresh_run_counts()
 
     def is_showing_picture_area(self) -> bool:
         """
@@ -476,6 +534,7 @@ class InteractionPanel(QWidget):
         self._current_image_path = None
         self.image_label.setVisible(False)
         self._refresh_missing_image_text()
+        self._refresh_run_counts()
         self.stream_graph.setVisible(True)
 
     def _hide_graph(self):
@@ -560,6 +619,7 @@ class InteractionPanel(QWidget):
         """The picture page, and the explanation under it when it is "No image available"."""
         self._paint_picture_page()
         self._refresh_missing_image_text()
+        self._refresh_run_counts()
 
     def _refresh_missing_image_text(self):
         """Shown exactly while "No image available" is on screen; hidden otherwise."""

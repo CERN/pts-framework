@@ -56,6 +56,7 @@ from pypts.hmi.gui.run_progress import RunProgress
 from pypts.hmi.gui.run_record import RunRecord
 from pypts.hmi.gui.run_state import RunState
 from pypts.hmi.gui.settings_dialog import SettingsDialog, setting_text
+from pypts.hmi.gui.single_instance import InstanceServer
 from pypts.hmi.gui.step_table import StepTableContent
 from pypts.hmi.gui.step_yaml_popup import StepYamlPopup
 from pypts.hmi.gui.styles import get_stylesheet
@@ -279,12 +280,17 @@ def gui_main(
     app = QApplication(sys.argv)
     gui = GUI(to_core, from_core)
     gui.show()
+    # A second `pypts` brings this window forward instead of opening another.
+    instance_server = InstanceServer()
+    instance_server.show_requested.connect(gui.bring_to_front)
+    instance_server.listen()
     if recipe_path is not None:
         if start:
             gui.open_recipe_and_start(recipe_path, sequence_name)
         else:
             gui.open_recipe(recipe_path)
     app.exec()
+    instance_server.close()
     # The GUI's own exit code rather than the event loop's: restart() sets it,
     # and the launcher reads it (RESTART_EXIT_CODE). on_stop() leaves the loop
     # with a plain quit() on purpose - QApplication.exit(code) called while no
@@ -785,6 +791,19 @@ class GUI(HmiClient):
         """Show the window in the mode [gui] window_mode names."""
         self._use_window(*self._window_state)
 
+    def bring_to_front(self) -> None:
+        """
+        A second start of PyPTS asked for this window: un-minimise it, keeping
+        it maximised or not as it was, show it if hidden, and raise it.
+        """
+        log.info("PyPTS is already running: its window was brought to the front.")
+        state = self.window.windowState()
+        restored = state & ~Qt.WindowState.WindowMinimized
+        self.window.setWindowState(restored | Qt.WindowState.WindowActive)
+        self.window.show()
+        self.window.raise_()
+        self.window.activateWindow()
+
     # --- Log panel --------------------------------------------------------------
 
     def start_log_tail(self) -> None:
@@ -1013,6 +1032,7 @@ class GUI(HmiClient):
             log.info("Engineering mode switched off.")
         self.step_table.set_engineering_mode(on)
         self.engineering_label.setVisible(on)
+        self.top_bar.set_engineering_mode(on)
         self.update_window_title()
 
     def update_window_title(self) -> None:

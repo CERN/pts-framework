@@ -8,3 +8,30 @@ todo:
 - Revert the shipped logging level from TRACE back to INFO before v1.0 (config_template.ini
   [logging] level and the default in configuration_schema.py; TRACE is on only for the
   duration of the refactor)
+
+
+Next Steps
+- [x] Make GUI panel fonts bigger - done 2026-12-01 for the step card on the right (run_header.py, every font +2 px); other panels unchanged, say if they should grow too
+- Add graph and media support to the HTML report
+- Check per-module log level filtering for noisy libraries like matplotlib
+- [x] Add protection against launching a second instance - done 2026-12-01: a second `pypts` in GUI mode brings the open window forward (hmi/gui/single_instance.py, gui.md §21)
+- Talk with Álvaro about deployment after finishing small to-dos
+- Review Speaker 2's Claude MD example for testing and UV
+- [x] Look into an event-driven queue for the core loop - 2026-12-01: CORE now sleeps 100 ms (core.LOOP_SLEEP_S, was 10 ms); event-driven left for later, CORE polls four inboxes
+- [x] Make engineering mode more explicit in the GUI - done 2026-12-01: red toolbar banner "With great engineering mode comes great responsibility"
+- Add indexed sequence steps
+
+Sequencer refactor
+
+- Keep sequencer alive and retain step results so steps can be repeated. 
+For now i think we are killing the sequencer on the end of a run - 
+but if we are in engineering mode (or later if we add this feature to run per-step)
+then we do not want to loose the previous results and spawn fresh sequencer.
+
+I want to spawn fresh sequencer on new full run and do not kill it on finishing, so it can retain current state
+
+Because I want to be able to pause, retest, whatever and I want the whole run to be logged reported and stored. 
+Not that at the end of run we will wipe all data so if i want to run one step, it will start from scratch and skip
+
+How much of a difference does it have in terms of architecture?
+how can we change it?

@@ -3651,10 +3651,26 @@ def test_the_engineering_menu_switches_the_table_and_the_label(gui):
     instance.window.engineering_action.setChecked(True)
     assert instance.step_table.engineering_mode is True
     assert instance.engineering_label.isVisibleTo(instance.window) is True
+    banner = instance.top_bar.engineering_label
+    assert banner.text() == "With great engineering mode comes great responsibility"
+    assert not banner.isHidden()
 
     instance.window.engineering_action.setChecked(False)
     assert instance.step_table.engineering_mode is False
     assert instance.engineering_label.isVisibleTo(instance.window) is False
+    assert banner.isHidden()
+
+
+def test_a_second_start_brings_a_minimised_window_back(gui):
+    from PySide6.QtCore import Qt
+
+    instance, _outbox, _inbox = gui
+    instance.window.showMinimized()
+
+    instance.bring_to_front()
+
+    assert not instance.window.windowState() & Qt.WindowState.WindowMinimized
+    assert not instance.window.isHidden()
 
 
 def test_the_window_title_says_engineering_mode_while_it_is_on(gui):
@@ -3968,6 +3984,32 @@ def test_a_passed_run_ends_on_the_passed_logo(gui, tmp_path):
     assert panel.run_result_shown() == RUN_PASSED_IMAGE
     assert panel.current_pixmap() is not None
     assert not panel.current_pixmap().isNull()
+
+
+def test_the_end_of_run_logo_carries_the_verdict_counts(gui, tmp_path):
+    instance, _outbox, inbox = gui
+    event = a_picture_recipe_loaded(None)
+    pictured, bare = event.sequences[0].steps
+    start_picture_run(instance, inbox, event)
+    panel = instance.center.interaction
+    inbox.send(step_started(pictured))
+    inbox.send(finished(pictured, ResultType.PASS))
+    inbox.send(step_started(bare))
+    inbox.send(finished(bare, ResultType.DONE))
+    instance.poll_core()
+    assert not panel.is_showing_run_counts(), "not while the run is on"
+
+    inbox.send(RunFinished(result=ResultType.PASS, outcomes=()))
+    instance.poll_core()
+
+    assert panel.is_showing_run_counts()
+    assert panel.total_badge.text().startswith("<b style='font-size:16px'>2</b>")
+    assert panel.count_badges[ResultType.PASS].text().startswith("<b style='font-size:16px'>1</b>")
+    assert panel.count_badges[ResultType.DONE].text().startswith("<b style='font-size:16px'>1</b>")
+    assert panel.count_badges[ResultType.FAIL].text().startswith("<b style='font-size:16px'>0</b>")
+
+    start_picture_run(instance, inbox, event)
+    assert not panel.is_showing_run_counts(), "the next run takes them away"
 
 
 def test_a_failed_run_ends_on_the_failed_logo(gui, tmp_path):

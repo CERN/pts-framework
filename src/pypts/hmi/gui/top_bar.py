@@ -77,6 +77,9 @@ PAUSE_LABEL = "Pause"
 STOP_LABEL = "Stop"
 REPORT_LABEL = "Report"
 
+#: In the bar's right corner while engineering mode is on.
+ENGINEERING_BANNER_TEXT = "With great engineering mode comes great responsibility"
+
 _PAUSE_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"'
     ' fill="{color}"><rect x="3" y="2" width="4" height="12" rx="1"/>'
@@ -192,6 +195,12 @@ class TopBarContent(QToolBar):
         self.metadata_label.setObjectName("runMetadataLabel")
         self.metadata_label.setVisible(False)
 
+        # The right corner while engineering mode is on: a run may leave steps
+        # out, and the operator should not be able to miss it.
+        self.engineering_label = QLabel(ENGINEERING_BANNER_TEXT)
+        self.engineering_label.setObjectName("engineeringBanner")
+        self.engineering_label.setVisible(False)
+
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
@@ -204,6 +213,7 @@ class TopBarContent(QToolBar):
         self.addWidget(self.report_button)
         self.addWidget(spacer)
         self.addWidget(self.metadata_label)
+        self.addWidget(self.engineering_label)
 
         self.unload_button.setEnabled(False)
         self.preview_button.setEnabled(False)
@@ -216,6 +226,10 @@ class TopBarContent(QToolBar):
     def set_dark(self, dark: bool) -> None:
         self._dark = dark
         self._refresh_controls()
+
+    def set_engineering_mode(self, on: bool) -> None:
+        """Show ENGINEERING_BANNER_TEXT in the right corner, or hide it."""
+        self.engineering_label.setVisible(on)
 
     def _refresh_controls(self) -> None:
         """Icons and descriptions both depend on the state, so they move together."""

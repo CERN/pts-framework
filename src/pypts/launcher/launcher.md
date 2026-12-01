@@ -39,6 +39,12 @@ Either way `restart_pypts()` replays the same command line: for the `pypts` comm
   an orderly close every module has already stopped and the request changes nothing. Then it
   joins up to `CORE_SHUTDOWN_TIMEOUT_S` (30.0 s) and terminates a CORE still alive.
 
+- **One GUI per user** — in GUI mode, after the PySide6 check and before `start_engine()`,
+  `main()` calls `pypts.hmi.gui.single_instance.show_running_instance()`. A PyPTS GUI already
+  running for this user is asked to bring its window forward, the launcher prints
+  "PyPTS is already running: its window was brought to the front." and exits 0 with nothing
+  started. CLI, headless and `pypts.api` are not checked (`hmi/gui/gui.md` §21).
+
 ## The engine half, shared with `pypts.api`
 
 `main()` is argument parsing plus three functions, which `pypts.api` calls too - so the API

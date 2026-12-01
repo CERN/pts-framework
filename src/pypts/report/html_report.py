@@ -519,7 +519,7 @@ PAGE_CSS = """
   --ink: #1b2430; --muted: #5a6575; --line: #dfe4ea; --page: #f4f6f9; --card: #ffffff;
   --accent: #0033a0;
   --pass: #1e7b34; --pass-bg: #e3f3e6;
-  --done: #2a6496; --done-bg: #e3eef8;
+  --done: #33691e; --done-bg: #dcedc8;
   --fail: #b3261e; --fail-bg: #fbe4e2;
   --error: #8a4500; --error-bg: #fdeed9;
   --skip: #4b5563; --skip-bg: #eef0f3;

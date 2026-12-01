@@ -171,6 +171,15 @@ def main() -> None:
             )
             sys.exit(1)
 
+        # One window per user: a PyPTS already open - minimised, or behind other
+        # windows - is brought forward instead of a second one starting beside it.
+        # Before anything is started, so the second start leaves no trace.
+        from pypts.hmi.gui.single_instance import show_running_instance
+
+        if show_running_instance():
+            print("PyPTS is already running: its window was brought to the front.")
+            sys.exit(0)
+
     engine = start_engine(args.mode, args.log_level)
     restart = False
     try:

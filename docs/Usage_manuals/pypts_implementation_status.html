@@ -1699,5 +1699,17 @@ Report generated: ...\20260902_141233_warmup\report.html</code></pre>
 <li><strong>Documents</strong> updated: <code>logger/logging_rules.md</code> (§4), <code>messages/messages.md</code>, <code>core/core.md</code>, <code>launcher/launcher.md</code>, <code>utilities/utilities.md</code>, <code>CLAUDE.md</code> (two links cross a process boundary now).</li>
 </ul>
 <p><strong>Tests.</strong> <code>test_logger.py</code> (3: both failures written to the file, the beat on a quiet queue), <code>test_core.py</code> (4: the beat reaches the watchdog, the Logger is watched only with its link and never in <code>modules</code>, a silent Logger ends the run, an orderly close does not wait for it), <code>test_messages.py</code> (<code>LoggerToCore</code> in the link and boundary tables; <code>link_members()</code> for a link of one class).</p>
+<h3 id="1-107-operator-feedback-round-done">1.107 Operator feedback: DONE colour, step card, end-of-run counts, engineering banner, CORE tick, one window — <strong>done</strong></h3>
+<p>2026-12-01, user feedback.</p>
+<ul>
+<li><strong>DONE is light green.</strong> At CERN blue means "disconnected", so the DONE chip moved from cyan to a pastel light green (<code>palette.py</code>: light <code>#DCEDC8</code>/<code>#33691E</code>, dark <code>#2C3A1E</code>/<code>#C5E1A5</code>), lighter and more yellow than PASS. The HTML report follows (<code>report/html_report.py</code>: <code>--done</code> <code>#33691e</code>, <code>--done-bg</code> <code>#dcedc8</code>, were blue <code>#2a6496</code> / <code>#e3eef8</code>).</li>
+<li><strong>Bigger step card.</strong> Every font in <code>run_header.py</code> is 2 px larger (name 18 px; description, results, chip, steps 14 px; heading and time line 13 px).</li>
+<li><strong>End-of-run counts.</strong> Under the TESTS PASSED / FAILED logo, Summary-tab badges: TOTAL, PASS, FAIL, DONE, SKIP, ERROR (<code>InteractionPanel.run_counts_row</code>, <code>END_OF_RUN_COUNTS</code>), visible exactly while that logo is.</li>
+<li><strong>Engineering banner.</strong> The toolbar's right corner says "With great engineering mode comes great responsibility" in red while the mode is on (<code>top_bar.ENGINEERING_BANNER_TEXT</code>), beside the status-bar label and the title suffix.</li>
+<li><strong>CORE tick 100 ms.</strong> <code>core.LOOP_SLEEP_S</code> = 0.1 s, was a 10 ms literal. An event-driven CORE (blocking on one inbox) was considered and left: CORE polls four inboxes.</li>
+<li><strong>One window per user.</strong> A second <code>pypts</code> in GUI mode brings the open window forward (un-minimised, raised) and exits 0 having started nothing: a per-user <code>QLocalServer</code> in the GUI (<code>hmi/gui/single_instance.py</code>), asked by the launcher before <code>start_engine()</code>. Not a PID file, by decision. CLI, headless and <code>pypts.api</code> are not checked.</li>
+<li><strong>Documents</strong> updated: <code>hmi/gui/gui.md</code> (§10, §10b, §17, §18, new §21), <code>core/core.md</code>, <code>launcher/launcher.md</code>, <code>usage_manual.html</code>; <code>report/report.md</code> names no colours.</li>
+</ul>
+<p><strong>Tests.</strong> <code>test_single_instance.py</code> (4, the second start in a subprocess), <code>test_hmi_gui.py</code> (end-of-run counts, the engineering banner, a minimised window brought back).</p>
 </body>
 </html>

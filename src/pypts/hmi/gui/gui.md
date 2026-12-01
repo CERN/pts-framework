@@ -31,7 +31,8 @@ during a run — and `RunHeader`, the step card on top of it, §18),
 whole-line reading `LogTail` is built on), `stream_reader.py` (Qt-free reader of a stream CSV, §8),
 `stream_graph.py` (`StreamGraph` — the XY graph widget, §20),
 `run_state.py` (`RunState` — where the run is, one owner, §13),
-`run_progress.py` (`RunProgress` — the progress bar in the recipe label row, §15).
+`run_progress.py` (`RunProgress` — the progress bar in the recipe label row, §15),
+`single_instance.py` (`InstanceServer` / `show_running_instance()` — one window per user, §21).
 Styling: `palette.py` — **every colour the GUI uses, and the only file allowed a
 hex literal** (§10) — plus `styles.py` (the light/dark QSS built from those
 tokens) and `resources.py` (logo, end-of-run logo and "No image available" loaders). The vendored scaffold in `scaffold/` is no longer used by the
@@ -724,7 +725,10 @@ What lives there, and why it is split three ways:
 **The verdict chips keep their hue and change their value.** An operator reads a
 bench screen by colour, so green is PASS and red is FAIL in both themes — that
 part is not negotiable, and it is the same set the old GUI used
-(`get_step_result_colors` in the old engine's `utils.py`, removed with `old_code/`).
+(`get_step_result_colors` in the old engine's `utils.py`, removed with `old_code/`) —
+except DONE, which was cyan there: at CERN blue means "disconnected", so DONE is a
+pastel light green (`#DCEDC8` / `#33691E`; dark `#2C3A1E` / `#C5E1A5`), lighter and
+more yellow than PASS.
 What could not stay was the *value*:
 a pastel fill that reads as a soft chip on white glares on charcoal. So the dark
 theme inverts the relationship — the fill goes dark and the text carries the
@@ -980,7 +984,8 @@ the machine running it.
 
 ## 10b. The top bar's run metadata
 
-`TopBarContent.metadata_label` sits after the spacer, at the toolbar's right end, and shows
+`TopBarContent.metadata_label` sits after the spacer, at the toolbar's right end (only the
+engineering-mode banner, `engineering_label`, comes after it — §17), and shows
 what the run has learned about the unit on the bench — `serial_number: SN-0042` — so the
 operator can see which unit the bench believes is in front of them without opening a
 report.
@@ -1507,7 +1512,7 @@ the defaults.
 
 | Piece | What it does |
 |---|---|
-| `set_engineering_mode(on)` | `engineering_action.toggled` lands here: INFO `Engineering mode switched on.` / `... off.`, `step_table.set_engineering_mode(on)`, the status bar's `engineering_label` (`ENGINEERING MODE`, `QLabel#engineeringLabel`, `palette.danger`) shown or hidden, and `update_window_title()`. |
+| `set_engineering_mode(on)` | `engineering_action.toggled` lands here: INFO `Engineering mode switched on.` / `... off.`, `step_table.set_engineering_mode(on)`, the status bar's `engineering_label` (`ENGINEERING MODE`, `QLabel#engineeringLabel`, `palette.danger`) shown or hidden, `top_bar.set_engineering_mode(on)` — the toolbar's right corner shows `top_bar.ENGINEERING_BANNER_TEXT` ("With great engineering mode comes great responsibility", `QLabel#engineeringBanner`, 13 px bold, `palette.danger`) — and `update_window_title()`. |
 | `update_window_title()` | The one place the window title is set after construction: `pyPTS`, or `pyPTS: <recipe name>` with a recipe loaded (`current_recipe`), plus `ENGINEERING_TITLE_SUFFIX` (`  [ENGINEERING MODE]`) while the mode is on — so the taskbar shows the mode too. Also called by `show_recipe_loaded()` and `show_recipe_unloaded()`. |
 | `retest_shortcut` | A `QShortcut` for Space on the step table, `WidgetWithChildrenShortcut` — so it fires only while the table has the focus, and a space typed into the interaction panel stays a space. Calls `run_selected_steps()`. |
 | `run_selected_steps()` | Sends `start_sequence(<the sequence on show>, step_table.retest_exclusions(), write_report=False)`. Does nothing (one DEBUG line) outside engineering mode, with no recipe, during a run, or when nothing picked would run. |
@@ -1612,7 +1617,7 @@ then forgets the streams and the run folder.
 | When | The picture area shows |
 |---|---|
 | No run (no recipe, or loaded and not yet run) | the CERN logo; no step card |
-| After a run | the logo marked "TESTS PASSED" (`CERN_Logo_passed.png`: PASS, DONE) or "TESTS FAILED" (`CERN_Logo_failed.png`: FAIL, ERROR, STOP); SKIP keeps the plain logo — `center_view.run_result_image()`. It stays until the next run starts or a recipe is loaded or unloaded (`InteractionPanel.set_run_result(None)`). No step card |
+| After a run | the logo marked "TESTS PASSED" (`CERN_Logo_passed.png`: PASS, DONE) or "TESTS FAILED" (`CERN_Logo_failed.png`: FAIL, ERROR, STOP); SKIP keeps the plain logo — `center_view.run_result_image()`. Under it, `InteractionPanel.run_counts_row`: Summary-tab `SummaryBadge`s for TOTAL and `interaction_panel.END_OF_RUN_COUNTS` (PASS, FAIL, DONE, SKIP, ERROR — zeros shown, STOP left out), from `RunDisplay.counts` (no group rows; TOTAL counts every verdict, STOP included), handed over by `run_finished()` through `set_run_result(image, counts)`; visible exactly while that logo is (`_refresh_run_counts()`, `is_showing_run_counts()`), so a look-back hides it. It stays until the next run starts or a recipe is loaded or unloaded (`InteractionPanel.set_run_result(None)`). No step card |
 | A question with its own picture is open | that picture — the run's view comes back once it is answered (`CenterContent._answer()`), a graph caught up (the stream kept recording); the step card stays on the step that asks |
 | A question without a picture is open | the run's view stays (its picture, its graph, or none) — `CenterContent._question_shown()` |
 | A run, a graph applies (rule above) | the live graph of that stream, under the step card; `Waiting for stream <name>` until its file exists |
@@ -1627,7 +1632,7 @@ then forgets the streams and the run folder.
 | Line | Live | Looking back (§19) |
 |---|---|---|
 | heading | `NOW RUNNING` | `LOOKING BACK` |
-| name, description | the innermost running step's (16 px bold; muted, hidden when empty) | the clicked step's |
+| name, description | the innermost running step's (18 px bold; muted 14 px, hidden when empty — the card's other lines are 13–14 px) | the clicked step's |
 | state chip | `Running...` on the `RUNNING` verdict chip | its verdict on that verdict's chip; `Not run yet` (`PENDING`); `Running...` |
 | time line | `Run 4:07.3 · Step 0:12.5` (to the tenth, ticking every 100 ms; paused time is not taken off), the verdicts so far in `run_display.COUNT_ORDER` (`2 PASS · 1 FAIL`) counted like `RunProgress` (no group rows, every verdict), `Last failure: <step>` | `Took 0:12.5`; hidden before it has finished |
 | results | `No results yet.` | the values (`describe_step_values()`, as the Result tooltip; `No values recorded.` for none), then the error text in the FAIL chip's colours; hidden for a step not run yet. Selectable |
@@ -1765,3 +1770,24 @@ PySide6 must be 6.9.2 or later: 6.9.1 loses `setParentItem` for items whose `ite
 
 *Update this file the way the roadmap is updated: in the same change that
 changes the module.*
+
+## 21. One window per user (2026-12-01)
+
+A second `python -m pypts` / `pypts` in GUI mode does not open a second window: it brings
+the running one forward — un-minimised (keeping maximised or not), shown if hidden, raised —
+and exits 0 having started nothing (no Logger, no CORE, no run log). `single_instance.py`:
+
+| Piece | What it does |
+|---|---|
+| `server_name()` | `pypts-gui-<user>`, the user name reduced to letters, digits, `-`, `_` |
+| `InstanceServer` | The GUI's half, built in `gui_main()` after `gui.show()`: a `QLocalServer` (named pipe on Windows, socket file on Linux; `UserAccessOption`) on that name. `listen()` removes a stale socket first (a killed GUI on Linux) and logs at DEBUG; a name it cannot take is logged, not fatal. `_on_new_connection()` reads the request then and there (`waitForReadyRead`, at most `CONNECT_TIMEOUT_MS` = 500 ms), drops the connection, and emits `show_requested` for `SHOW_REQUEST` (`b"show"`). `gui_main()` closes it after the event loop |
+| `show_running_instance(name=None)` | The second start's half, called by the launcher's `main()` in GUI mode after the PySide6 check and before `start_engine()`. Connects (500 ms); nobody answering → False, start normally. Otherwise `AllowSetForegroundWindow(ASFW_ANY)` on Windows — the newly started process holds the foreground and passes it on, or the old window would only flash in the taskbar — sends `SHOW_REQUEST`, returns True. Logs nothing: there is no Logger yet; the launcher prints one line |
+| `GUI.bring_to_front()` | `show_requested` lands here: INFO `PyPTS is already running: its window was brought to the front.`, then clears `WindowMinimized`, `show()`, `raise_()`, `activateWindow()` |
+
+A name, not a PID file: a PID file cannot bring another process's window forward by itself,
+and a stale one can name an unrelated process that reused the number. Only the launcher
+checks — `pypts.api.open_gui()` and headless/CLI modes do not — but every GUI process
+listens, so the window found is whichever GUI is up. File → Restart is unaffected: the old
+GUI has exited (and stopped listening) before `restart_pypts()` starts the new one.
+Tests: `tests/unit_tests/test_single_instance.py` (the second start in a subprocess — in one
+thread its blocking calls would starve the server) and `test_a_second_start_brings_a_minimised_window_back`.

@@ -122,6 +122,11 @@ from pypts.utilities.heartbeat_manager import (
     HeartbeatManager,
 )
 
+#: How long the main loop sleeps between two passes over its inboxes. Every
+#: hop through CORE can wait this long; the inboxes are drained in batches, so
+#: it costs latency, not throughput. Was 10 ms, which only burned wakeups.
+LOOP_SLEEP_S = 0.1
+
 #: What the operator is told each module is. The names above are the protocol's
 #: own words and belong in the DEBUG trace; anything at INFO or above is read by
 #: a technician, who has no reason to know what a "sequencer" is. See logging_rules.md.
@@ -458,7 +463,7 @@ class Core:
                     self.running = False
                 else:
                     self.stop_all_modules()
-            time.sleep(0.01)
+            time.sleep(LOOP_SLEEP_S)
         log.debug("CORE left its main event loop.")
 
     def poll_all_sources(self) -> None:
