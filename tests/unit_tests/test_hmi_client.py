@@ -271,7 +271,7 @@ def test_start_sequence_sends_an_ordinary_run_by_default(client):
 
     instance.start_sequence("Main")
 
-    assert drain(to_core) == [StartSequence("Main", (), True)]
+    assert drain(to_core) == [StartSequence("Main", (), False)]
 
 
 def test_start_sequence_carries_the_engineering_options(client):
@@ -280,9 +280,38 @@ def test_start_sequence_carries_the_engineering_options(client):
     instance, to_core = client
     left_out = (uuid4(),)
 
-    instance.start_sequence("Main", left_out, write_report=False)
+    instance.start_sequence("Main", left_out, keep_open=True)
 
-    assert drain(to_core) == [StartSequence("Main", left_out, False)]
+    assert drain(to_core) == [StartSequence("Main", left_out, True)]
+
+
+def test_end_run_sends_end_run(client):
+    from pypts.messages.run_events import EndRun
+
+    instance, to_core = client
+
+    instance.end_run()
+
+    assert drain(to_core) == [EndRun()]
+
+
+def test_pass_events_and_run_ending_reach_their_hooks(client):
+    from pypts.messages.common_messages import ResultType
+    from pypts.messages.run_events import PassFinished, PassStarted, RunEnding
+
+    instance, _to_core = client
+    seen = []
+    instance.show_pass_started = seen.append
+    instance.show_pass_finished = seen.append
+    instance.show_run_ending = lambda: seen.append("ending")
+    started = PassStarted(pass_number=2)
+    finished = PassFinished(pass_number=2, result=ResultType.PASS)
+
+    instance.handle_core_message(started)
+    instance.handle_core_message(finished)
+    instance.handle_core_message(RunEnding())
+
+    assert seen == [started, finished, "ending"]
 
 
 def test_run_paused_and_run_resumed_reach_their_hooks(client):

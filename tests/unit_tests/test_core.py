@@ -306,7 +306,7 @@ def test_start_sequence_hands_the_recipe_over_with_the_command():
     assert handoff[0].sequence_name == "Main"
     assert handoff[0].recipe is core.recipe
     assert handoff[0].excluded_step_ids == ()
-    assert handoff[0].write_report is True
+    assert handoff[0].keep_open is False
 
 
 def test_start_sequence_hands_the_engineering_options_over_unread():
@@ -319,13 +319,25 @@ def test_start_sequence_hands_the_engineering_options_over_unread():
     left_out = (uuid4(), uuid4())
 
     core.from_hmi.send(
-        StartSequence(sequence_name="Main", excluded_step_ids=left_out, write_report=False)
+        StartSequence(sequence_name="Main", excluded_step_ids=left_out, keep_open=True)
     )
     core.poll_all_sources()
 
     handoff = list(core.to_sequencer.receive())
     assert handoff[0].excluded_step_ids == left_out
-    assert handoff[0].write_report is False
+    assert handoff[0].keep_open is True
+
+
+def test_end_run_is_relayed_to_the_sequencer_unchanged():
+    from pypts.messages.run_events import EndRun
+
+    core = build_core_that_spawns_nothing()
+    message = EndRun()
+
+    core.from_hmi.send(message)
+    core.poll_all_sources()
+
+    assert list(core.to_sequencer.receive()) == [message]
 
 
 def test_start_sequence_without_a_recipe_is_refused_by_core():
@@ -1042,47 +1054,44 @@ def test_step_executed_goes_to_the_report_not_the_hmi():
     assert list(core.to_hmi.receive()) == []
 
 
-def test_a_run_without_a_report_reaches_the_hmi_and_nothing_reaches_the_report():
-    """An engineering-mode retest: RunStarted says so, and CORE keeps the whole
-    run away from the Report - no GenerateReport either."""
-    from pypts.messages.common_messages import ResultType
-    from pypts.messages.run_events import RunFinished, RunMetadata, RunStarted, SequenceStarted
-
-    core = build_core_that_spawns_nothing()
-    started = RunStarted(recipe_name="Wait demo", recipe_description="", write_report=False)
-    sequence = SequenceStarted(sequence_name="Main")
-    metadata = RunMetadata(values=(("serial_number", "SN-1"),))
-    executed = a_step_executed()
-    finished = RunFinished(result=ResultType.DONE)
-
-    for message in (started, sequence, metadata, executed, finished):
-        core.from_sequencer.send(message)
-    core.poll_all_sources()
-
-    assert list(core.to_report.receive()) == []
-    assert list(core.to_hmi.receive()) == [started, sequence, metadata, finished]
-
-
-def test_the_run_after_a_retest_reaches_the_report_again():
+def test_an_engineering_run_reaches_the_report_with_its_passes_and_a_preview_each():
+    """
+    PassStarted and RunEnding go to the Report as well as the HMI; PassFinished
+    to the HMI, with a GenerateReport for a preview behind it; the run stays
+    open in CORE until RunFinished.
+    """
     from pypts.messages.common_messages import ResultType
     from pypts.messages.core_report_communication import GenerateReport
-    from pypts.messages.run_events import RunFinished, RunStarted
+    from pypts.messages.run_events import (
+        PassFinished,
+        PassStarted,
+        RunEnding,
+        RunFinished,
+        RunStarted,
+    )
 
     core = build_core_that_spawns_nothing()
-    core.from_sequencer.send(
-        RunStarted(recipe_name="Wait demo", recipe_description="", write_report=False)
-    )
-    core.from_sequencer.send(RunFinished(result=ResultType.DONE))
-    core.poll_all_sources()
-    list(core.to_hmi.receive())
+    started = RunStarted(recipe_name="Wait demo", recipe_description="", keep_open=True)
+    first = PassStarted(pass_number=1)
+    executed = a_step_executed()
+    first_done = PassFinished(pass_number=1, result=ResultType.FAIL)
+    ending = RunEnding()
+    finished = RunFinished(result=ResultType.PASS)
 
-    started = RunStarted(recipe_name="Wait demo", recipe_description="")
-    finished = RunFinished(result=ResultType.DONE)
-    core.from_sequencer.send(started)
+    for message in (started, first, executed, first_done):
+        core.from_sequencer.send(message)
+    core.poll_all_sources()
+    assert core.run_open is True
+    assert list(core.to_report.receive()) == [started, first, executed, GenerateReport()]
+    assert list(core.to_hmi.receive()) == [started, first, first_done]
+
+    core.from_sequencer.send(ending)
     core.from_sequencer.send(finished)
     core.poll_all_sources()
 
-    assert list(core.to_report.receive()) == [started, finished, GenerateReport()]
+    assert core.run_open is False
+    assert list(core.to_report.receive()) == [ending, finished, GenerateReport()]
+    assert list(core.to_hmi.receive()) == [ending, finished]
 
 
 def test_run_paused_and_run_resumed_go_to_the_hmi_not_the_report():

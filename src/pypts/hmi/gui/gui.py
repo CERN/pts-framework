@@ -26,6 +26,7 @@ HmiClient owns the protocol; GUI is the assembler (gui.md §6).
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
@@ -88,6 +89,8 @@ from pypts.messages.core_hmi_communication import (
     ReportReady,
 )
 from pypts.messages.run_events import (
+    PassFinished,
+    PassStarted,
     RecipeLoaded,
     RunPaused,
     RunStarted,
@@ -625,6 +628,14 @@ class GUI(HmiClient):
         self._run_state = RunState.IDLE
         #: The running recipe's name, for the "Running ..." label a Resume puts back.
         self._running_recipe_name = ""
+        #: Whether an engineering run is open: from its RunStarted to its
+        #: RunFinished, passes and the time between them included.
+        self._engineering_run_open = False
+        #: The open run's folder (RunStarted.run_dir), for each pass's view.
+        self._run_dir = ""
+        #: An open or an unload asked for while an engineering run was open:
+        #: the run is ended first, and this is done on its RunFinished.
+        self._after_run_end: Callable[[], None] | None = None
 
         # Build content widgets
         self.recent_recipes = RecentRecipes()
@@ -661,6 +672,7 @@ class GUI(HmiClient):
             on_open_report_folder=self.open_report_folder,
             on_preview=self.show_recipe_preview,
             on_unload=self.unload_recipe,
+            on_end_run=self.end_run,
         )
         self.step_table = StepTableContent()
         _summary = SummaryPanel()
@@ -1021,8 +1033,11 @@ class GUI(HmiClient):
             self.resume_sequence()
             self._show_run_moving()
         elif self.step_table.engineering_mode:
-            # An ordinary run with a report, less whatever is unticked.
-            self.start_sequence(sequence_name, self.step_table.left_out_exclusions())
+            # A pass of the engineering run - opening it if none is open - of
+            # every ticked step, teardown rows included.
+            self.start_sequence(
+                sequence_name, self.step_table.left_out_exclusions(), keep_open=True
+            )
         else:
             self.start_sequence(sequence_name)
 
@@ -1033,7 +1048,15 @@ class GUI(HmiClient):
         Edit -> Engineering Mode. The step table becomes a picker, or stops being one.
 
         Session only: nothing is saved, and the picks start clean either way.
+        Not switched off while an engineering run is open - End run first; the
+        menu entry is greyed then, so this is the guard behind it.
         """
+        if not on and self._engineering_run_open:
+            log.info("Engineering mode stays on while the run is open. End the run first.")
+            self.window.engineering_action.blockSignals(True)
+            self.window.engineering_action.setChecked(True)
+            self.window.engineering_action.blockSignals(False)
+            return
         if on:
             log.info("Engineering mode switched on.")
         else:
@@ -1060,10 +1083,11 @@ class GUI(HmiClient):
 
     def run_selected_steps(self) -> None:
         """
-        Space: run only the steps picked in the table - no report, no run folder.
+        Space: a pass of the engineering run - opening it if none is open - of
+        only the steps picked in the table.
 
         Does nothing, and says so at DEBUG, outside engineering mode, without a
-        recipe, during a run, or with nothing picked that would run.
+        recipe, while steps run, or with nothing picked that would run.
         """
         if not self.step_table.engineering_mode:
             log.debug("Space ignored: engineering mode is off.")
@@ -1080,7 +1104,7 @@ class GUI(HmiClient):
             return
         sequence_name = self._shown_sequence_name
         log.debug("Retest of sequence '%s' with %d steps left out.", sequence_name, len(excluded))
-        self.start_sequence(sequence_name, excluded, write_report=False)
+        self.start_sequence(sequence_name, excluded, keep_open=True)
 
     def _set_run_state(self, state: RunState) -> None:
         """
@@ -1093,9 +1117,12 @@ class GUI(HmiClient):
         self.top_bar.set_paused(state.paused)
         self._set_recipe_opening_enabled(not state.in_progress)
         # A restart would take a run down with it; the engineering picks are
-        # frozen during a run, and so is the mode itself.
+        # frozen during a run, and so is the mode itself - for the whole of an
+        # engineering run, the time between its passes included.
         self.window.restart_action.setEnabled(not state.in_progress)
-        self.window.engineering_action.setEnabled(not state.in_progress)
+        self.window.engineering_action.setEnabled(
+            not state.in_progress and not self._engineering_run_open
+        )
         self.show_status(state.value)
 
     def _show_run_moving(self) -> None:
@@ -1236,6 +1263,9 @@ class GUI(HmiClient):
 
     def show_run_started(self, event: RunStarted) -> None:
         recipe_name = event.recipe_name
+        self._engineering_run_open = event.keep_open
+        self._run_dir = event.run_dir
+        self.top_bar.set_run_open(event.keep_open)
         self._run_outcomes = []
         self._running_recipe_name = recipe_name
         self.top_bar.show_run_started()
@@ -1261,7 +1291,57 @@ class GUI(HmiClient):
         self.window.recipe_label.setText(f"Running {recipe_name}...")
         self._set_run_state(RunState.RUNNING)
 
+    def show_pass_started(self, event: PassStarted) -> None:
+        """
+        A pass of the engineering run. The first came with RunStarted, which
+        has set the window up already; a later one keeps the table's results -
+        only the rows it runs change - and gets a fresh live view.
+        """
+        super().show_pass_started(event)
+        if event.pass_number > 1:
+            self.top_bar.show_run_started()
+            self.step_table.set_running(True)
+            self.window.run_progress.reset()
+            self.center.run_started(self._run_dir)
+            self.window.run_stack.setCurrentWidget(self.step_table)
+            self.window.show_tab(TAB_RUN)
+        self.window.recipe_label.setText(
+            f"Running pass {event.pass_number} of {self._running_recipe_name}..."
+        )
+        self._set_run_state(RunState.RUNNING)
+
+    def show_pass_finished(self, event: PassFinished) -> None:
+        """A pass is over and the run stays open: the controls are back, End run closes it."""
+        super().show_pass_finished(event)
+        self.step_table.set_running(False)
+        self.top_bar.show_run_finished()
+        self.center.run_finished(event.result, self._running_recipe_name)
+        if self.run_record is not None:
+            self.window.summary_panel.refresh()
+        if event.outcomes:
+            self.window.view_tabs.start_pulse(TAB_SUMMARY)
+        self.window.recipe_label.setText(
+            f"Pass {event.pass_number}: {event.result.name} - the run stays open until End run"
+        )
+        self._set_run_state(RunState.RUN_OPEN)
+
+    def show_run_ending(self) -> None:
+        """The engineering run is closing: its teardown steps run now, then RunFinished."""
+        super().show_run_ending()
+        self.top_bar.show_run_ending()
+        self.step_table.set_running(True)
+        self.center.run_started(self._run_dir)
+        self.window.recipe_label.setText(f"Ending the run of {self._running_recipe_name}...")
+        self._set_run_state(RunState.ENDING)
+
+    def end_run(self) -> None:
+        """The End run button: close the open engineering run."""
+        log.debug("The operator asked to end the engineering run.")
+        super().end_run()
+
     def show_run_finished(self, result: ResultType, outcomes: tuple[StepOutcome, ...]) -> None:
+        self._engineering_run_open = False
+        self.top_bar.set_run_open(False)
         self.step_table.set_running(False)
         self.top_bar.show_run_finished()
         self.center.run_finished(result, self._running_recipe_name)
@@ -1279,6 +1359,11 @@ class GUI(HmiClient):
             self._set_run_state(RunState.STOPPED)
         else:
             self._set_run_state(RunState.FINISHED)
+        # An open or an unload that waited for the engineering run to end.
+        pending = self._after_run_end
+        self._after_run_end = None
+        if pending is not None:
+            pending()
 
     def show_run_paused(self, event: RunPaused) -> None:
         super().show_run_paused(event)
@@ -1331,11 +1416,23 @@ class GUI(HmiClient):
         self,
         sequence_name: str,
         excluded_step_ids: tuple[UUID, ...] = (),
-        write_report: bool = True,
+        keep_open: bool = False,
     ) -> None:
         """As HmiClient's, remembering the name for the Summary tab."""
         self._started_sequence_name = sequence_name
-        super().start_sequence(sequence_name, excluded_step_ids, write_report)
+        super().start_sequence(sequence_name, excluded_step_ids, keep_open)
+
+    def unload_recipe(self) -> None:
+        """
+        As HmiClient's - but with an engineering run open, the run is ended
+        first (its teardown runs) and the recipe unloaded on its RunFinished.
+        """
+        if self._engineering_run_open:
+            log.info("The engineering run ends before the recipe is unloaded.")
+            self._after_run_end = super().unload_recipe
+            self.end_run()
+            return
+        super().unload_recipe()
 
     def show_failure(self, step_id: UUID) -> None:
         """
@@ -1584,6 +1681,13 @@ class GUI(HmiClient):
         """
         self._start_when_loaded = False
         self._sequence_to_start = None
+        if self._engineering_run_open:
+            # Loading would repaint the table under the run's last events: the
+            # run is ended first, and the file opened on its RunFinished.
+            log.info("The engineering run ends before another recipe is opened.")
+            self._after_run_end = lambda: self.open_recipe(recipe_path)
+            self.end_run()
+            return
         self._requested_recipe_path = recipe_path
         self.load_recipe(recipe_path)
 

@@ -162,8 +162,9 @@ still traceable at DEBUG without the operator's panel saying the same thing thre
 | recipe loaded, sequences available | `core/core.py` | `hmi_client`, `gui` |
 | sequence started / finished, each step started / finished | `step/step.py` — the execution layer the Sequencer drives | `core`, `hmi_client`, `gui` |
 | the run summary, the unit under test, the operator's stop, pause and resume, the hold beginning / ending / lapsing | `sequencer/sequencer.py` | `core`, `hmi_client`, `gui` |
-| an engineering run: `Engineering run: N of M steps left out.` and `Engineering run: no report and no run folder for this run.` | `sequencer/sequencer.py` | `core`, `gui` |
-| engineering mode switched on / off | `gui` | — |
+| an engineering run: `Engineering run: N of M steps left out.`, `Pass N of the engineering run started.`, `Pass N finished: RESULT - counts, T s.`, `The operator asked to end the run.`, `The engineering run is ending: its teardown steps run now.`, `The run ends here: a step that must not fail did.`, `The open engineering run ends before the recipe is unloaded.` | `sequencer/sequencer.py` | `core`, `gui` |
+| an engineering run's final teardown: `Sequence '<name>' teardown started: N steps.`, `Sequence '<name>' teardown finished: RESULT - counts, T s.` | `step/step.py` | `core`, `hmi_client`, `gui` |
+| engineering mode switched on / off; it stays on while the run is open; the run ends before a recipe is opened or unloaded | `gui` | — |
 | operator prompted, operator answered | the `User*` step types | `core`, `hmi_client`, `gui` |
 | run folder, report generated | `report/report.py` | `core`, `hmi_client`, `gui`, `cli` |
 | operator housekeeping (clearing recents, a settings write, Restore default settings) | `gui`, `utilities`, `config_handler` | — |

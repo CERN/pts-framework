@@ -34,8 +34,8 @@ Beside the seams, four plain attributes say where the step lists are running,
 because a sequence may call another (step/sequence_step.py): `group_path` and
 `depth` (set by `entering()`), `in_teardown`, and `halt_reason`, which is how a
 `continue_on_error: false` halt inside a called sequence ends the whole run.
-A fifth, `excluded_step_ids`, is fixed for the run: the steps the GUI's
-engineering mode left out, which the step layer records SKIP instead of running.
+A fifth, `excluded_step_ids`, is fixed for the pass: the steps the GUI's
+engineering mode left out, which the step layer passes over without a trace.
 """
 
 from collections.abc import Callable, Iterator
@@ -141,9 +141,9 @@ class Runtime:
         #: by every step list of the run, so a halt inside a called sequence
         #: ends the whole run and not only the list it happened in.
         self.halt_reason = ""
-        #: The steps left out of this run by the GUI's engineering mode, by id.
-        #: Each is recorded SKIP with LEFT_OUT_REASON (step.py) when its list
-        #: reaches it - teardown lists included - and the list carries on.
+        #: The steps left out of this pass by the GUI's engineering mode, by
+        #: id. Each is passed over when its list reaches it - teardown lists
+        #: included - with no events and no result, and the list carries on.
         #: Empty for every run that is not an engineering-mode one.
         self.excluded_step_ids = excluded_step_ids
 

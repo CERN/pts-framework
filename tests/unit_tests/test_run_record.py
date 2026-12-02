@@ -40,15 +40,32 @@ def a_record(recipe=None, **started):
 
 def test_a_record_starts_from_run_started_and_the_recipe():
     recipe = a_recipe()
-    record = a_record(recipe, pypts_version="0.9", run_dir="C:/runs/1", write_report=False)
+    record = a_record(recipe, pypts_version="0.9", run_dir="C:/runs/1", keep_open=True)
 
     assert record.recipe_version == "1.2", "taken from the recipe when RunStarted has none"
     assert record.sequence_name == "Main"
     assert record.pypts_version == "0.9"
     assert record.run_folder() == "C:/runs/1"
-    assert record.write_report is False
+    assert record.keep_open is True
     assert record.result is None
     assert record.group_ids == {recipe.sequences[0].steps[0].step_id}
+
+
+def test_a_step_run_again_replaces_its_result_in_place_but_never_with_a_skip():
+    """An engineering run's later pass: the latest result counts, a SKIP never does."""
+    recipe = a_recipe()
+    _checks, measure, fans, _after = recipe.sequences[0].steps
+    record = a_record(recipe, keep_open=True)
+    record.step_finished(outcome(measure, ResultType.FAIL), 101.0)
+    record.step_finished(outcome(fans), 102.0)
+
+    record.step_started(measure.step_id, 110.0)
+    record.step_finished(outcome(measure, ResultType.PASS), 112.0)
+    record.step_finished(outcome(fans, ResultType.SKIP), 113.0)
+
+    assert [o.step_id for o in record.outcomes] == [measure.step_id, fans.step_id]
+    assert [o.result for o in record.outcomes] == [ResultType.PASS, ResultType.PASS]
+    assert record.failures() == []
 
 
 def test_group_rows_are_not_counted_and_times_come_from_the_events():

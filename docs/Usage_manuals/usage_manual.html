@@ -161,8 +161,8 @@ to the front.</em> CLI and headless runs are not affected.</p>
       cards:
       <ul>
         <li><strong>Result</strong> — the verdict, the recipe and its version, the sequence,
-            when it started and how long it took, the pypts version. An engineering retest
-            says it wrote no report.</li>
+            when it started and how long it took, the pypts version. An engineering run says
+            that each step counts with its latest result.</li>
         <li><strong>Metrics</strong> — how many steps ended each way, the pass rate (PASS out of
             the steps that were judged: PASS, FAIL and ERROR), and the 5 slowest steps.</li>
         <li><strong>Failures</strong> — every FAIL and ERROR step with its reason. Click one to
@@ -196,7 +196,7 @@ with what was loaded: open the recipe again for your edits to take effect.</p>
 
 <h3>The toolbar</h3>
 <p>Each button has a small label under its icon: <em>Open · Close · Recipe · Start · Pause ·
-Stop · Report</em>. There is no sequence chooser: the GUI shows and runs the recipe's main
+Stop · Report</em> (and <em>End run</em> after Stop, in engineering mode). There is no sequence chooser: the GUI shows and runs the recipe's main
 sequence. (A program that opens the GUI through the API can still name another one.)</p>
 <div class="wrap"><table>
   <tr><th>Button</th><th>Does</th></tr>
@@ -219,6 +219,9 @@ sequence. (A program that opens the GUI through the API can still name another o
   <tr><td>Stop</td><td>Aborts the run once the current step has finished. Steps that didn't run
       are recorded <code>SKIP</code> ("Not run: the run was stopped by the operator."), the teardown
       steps still run, and the run ends <code>STOP</code>.</td></tr>
+  <tr><td>End run (engineering mode only)</td><td>Closes the open engineering run: its teardown
+      steps run, the devices close and the final report is written. Greyed out while steps run
+      and when no engineering run is open.</td></tr>
   <tr><td>Report (next to Stop)</td><td>Opens the last run's HTML report in the browser. Greyed out
       until a run has written its report, and again while the next run is on.</td></tr>
   <tr><td>Folder (next to Report)</td><td>Opens the last run's folder (its report, CSV and run
@@ -227,7 +230,8 @@ sequence. (A program that opens the GUI through the API can still name another o
 <p>When a run ends, the label above the step table says <em>Done - demo</em>, or
 <em>Stopped - demo</em> if you stopped it; the result and the counts are in the right-hand
 panel. The status bar at the bottom just names the
-state: Idle, Running, Pausing, Paused, Finished or Stopped.</p>
+state: Idle, Running, Pausing, Paused, Finished, Stopped - and, in engineering mode, Run open
+(between passes) or Ending run.</p>
 <p>Hover over any button to see what it does, or why it's greyed out.
 Hover over a step's result to see why it failed (if it did) and the values it measured.
 Rest the mouse on a step's name or description for half a second, between runs or during
@@ -345,23 +349,35 @@ bar says <strong>ENGINEERING MODE</strong>, the right end of the toolbar says
 <strong>With great engineering mode comes great responsibility</strong> in red, and the window title ends in
 <strong>[ENGINEERING MODE]</strong> (so the taskbar shows it too), a click in the step table picks rows instead of
 showing the step on the right, resting on a step no longer opens its YAML, and a group folds and
-unfolds by double-click. It lasts until you
+unfolds by a click on its arrow or a double-click. It lasts until you
 switch it off or close pypts; loading or unloading a recipe starts your picks
 afresh.</p>
+<p>In engineering mode everything you run belongs to <strong>one engineering run</strong>: one run
+folder, one run log, one report. The first <strong>Start</strong> or <kbd>Space</kbd> opens it;
+every later one is another <em>pass</em> of the same run, and the run stays open - its
+values (globals), its devices and its log - until you press <strong>End run</strong>.</p>
 <ul>
-  <li><strong>Quick retest — <kbd>Space</kbd>.</strong> Click a row to pick it,
+  <li><strong>Start</strong> runs every ticked step, ticked teardown steps included.</li>
+  <li><strong>Retest — <kbd>Space</kbd>.</strong> Click a row to pick it,
       <kbd>Ctrl</kbd>+click to add or remove one, <kbd>Shift</kbd>+click for a range; picking a
       group picks everything in it. With the step table focused, <kbd>Space</kbd> runs only the
-      picked steps; all the others show <code>SKIP</code>, teardown steps included. A retest
-      writes <strong>no report and no run folder</strong> — its lines go to the session log. Your
-      picks stay after the run, so <kbd>Space</kbd> again repeats it.</li>
+      picked steps. Your picks stay after the pass, so <kbd>Space</kbd> again repeats it.</li>
   <li><strong>Leave steps out — the tick boxes.</strong> Each step gets a tick box; untick a step
-      (or a whole group) to grey it out. <strong>Start</strong> then runs as usual and writes the
-      report, with the unticked steps as <code>SKIP</code> rows, "Not run: left out in engineering
-      mode."</li>
+      (or a whole group) to grey it out.</li>
+  <li><strong>End run</strong> (toolbar) closes the run: the recipe's teardown steps all run once
+      more, the devices close, and the final report is written. Unloading the recipe, opening
+      another one or closing pypts ends the run the same way first, and so does a step marked
+      <code>continue_on_error: false</code> that fails.</li>
 </ul>
-<p>A step that reads a value an unticked or unpicked step would have set comes back
-<code>ERROR</code>. Picks and ticks cannot be changed during a run.</p>
+<p>A step a pass leaves out records nothing: it keeps the result an earlier pass gave it. A step
+that runs again replaces its result - pass or fail, the latest counts - except with
+<code>SKIP</code>: a pass you stopped does not wipe out what the step did before. The step
+table, the Summary tab and the report all count it that way; the report and the CSV keep every
+attempt (a <code>pass</code> column), the earlier ones marked as replaced. Between passes the
+report is a preview, marked <em>IN PROGRESS</em>; <strong>Report</strong> opens it.</p>
+<p>A step that reads a value no pass has set yet comes back <code>ERROR</code>. Picks and ticks
+cannot be changed while steps run, and engineering mode cannot be switched off while a run is
+open.</p>
 
 <h2 id="cli">6. CLI mode</h2>
 <p>Start with <code>python -m pypts --mode cli</code>, then type commands at the
@@ -475,10 +491,13 @@ if [ $? -ne 0 ]; then echo "board test did not pass"; exit 1; fi</code></pre>
       the run time, and the run and environment details. Click a result chip to hide or show
       the steps with that result, or use <em>Problems only</em>. The steps are grouped by
       sequence, and each one is collapsed to a single line, with the error's last line shown
-      under its name. Click a step, or <em>Show all details</em>, to see its inputs, outputs and
+      under its name and the time it started, to the millisecond
+      (<code>2026-12-01 14:25:30.123</code>, the PC's local time - also the CSV's
+      <code>started_at</code>). Click a step, or <em>Show all details</em>, to see its inputs, outputs and
       full error. When printed, every step is shown expanded. A run cut off before it finishes (a
       crash, or <kbd>Ctrl+C</kbd> in the CLI) leaves its results in <code>report.csv</code>. An
-      engineering-mode retest (<kbd>Space</kbd>) gets no folder; it is in the session log.
+      engineering run keeps all its passes in one folder; a data stream a later pass records
+      again starts its file afresh.
       Data streams that the test code pushed are in the run folder's <code>streams</code>
       subfolder, one <code>&lt;name&gt;.csv</code> per stream (header <code>x,y [unit]</code>).</li>
   <li><strong>Session log</strong>: one file in the reports folder each time PyPTS starts, and a

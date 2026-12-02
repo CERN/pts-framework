@@ -2595,9 +2595,10 @@ def test_groups_start_folded_with_an_arrow_and_indented_steps(qapp):
     assert visible_rows(content) == [0, 1, 6]
     names = [content.table.item(row, 0).text() for row in range(7)]
     assert names[0] == "Warm up"
-    assert names[1] == "\u25b8 PowerCycle"
+    # A group's arrow has one space before it: room for the box drawn round it.
+    assert names[1] == " \u25b8 PowerCycle"
     assert names[2] == "    Power off"
-    assert names[3] == "    \u25b8 Settle"
+    assert names[3] == "     \u25b8 Settle"
     assert names[4] == "        Settle time"
 
 
@@ -2608,7 +2609,7 @@ def test_clicking_a_group_name_unfolds_one_level(qapp):
     content._clicked_cell(1, 0)
 
     assert visible_rows(content) == [0, 1, 2, 3, 5, 6]
-    assert content.table.item(1, 0).text() == "\u25be PowerCycle"
+    assert content.table.item(1, 0).text() == " \u25be PowerCycle"
     assert content.yaml_popup.isVisible() is False
 
     content._clicked_cell(3, 0)
@@ -2643,6 +2644,34 @@ def test_a_double_click_toggles_a_group_once(qapp):
     assert content.is_expanded(1) is False
 
 
+def test_in_engineering_mode_the_arrow_folds_and_the_rest_of_the_name_selects(qapp):
+    """A real mouse click: on a group's arrow it unfolds, beside it it selects."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    content, _sequence = a_folding_table(qapp)
+    content.resize(900, 500)
+    content.show()
+    content.set_engineering_mode(True)
+    qapp.processEvents()
+    viewport = content.table.viewport()
+    rect = content.table.visualRect(content.table.model().index(1, 0))
+    left, right = content.arrow_span(1)
+
+    QTest.mouseClick(
+        viewport, Qt.MouseButton.LeftButton, pos=QPoint((left + right) // 2, rect.center().y())
+    )
+    assert content.is_expanded(1) is True
+    assert content._selected_rows == set()
+
+    QTest.mouseClick(
+        viewport, Qt.MouseButton.LeftButton, pos=QPoint(right + 40, rect.center().y())
+    )
+    assert content.is_expanded(1) is True
+    assert 1 in content._selected_rows
+    content.close()
+
+
 def test_the_description_of_a_group_still_opens_the_panel(qapp):
     from pypts.hmi.gui.step_table import StepTableContent
     from pypts.recipe.step_source import StepSource
@@ -2667,7 +2696,7 @@ def test_expand_all_and_collapse_all(qapp):
 
     content.expand_all()
     assert visible_rows(content) == list(range(7))
-    assert content.table.item(3, 0).text() == "    \u25be Settle"
+    assert content.table.item(3, 0).text() == "     \u25be Settle"
 
     content.collapse_all()
     assert visible_rows(content) == [0, 1, 6]
@@ -2971,7 +3000,8 @@ def test_run_metadata_is_shown_in_the_top_bar(gui):
 
     label = instance.top_bar.metadata_label
     assert "SN-0042" in label.text()
-    assert label.isVisibleTo(instance.top_bar)
+    # Shown through its toolbar action: a widget hidden on its own is never laid out.
+    assert instance.top_bar.metadata_action.isVisible()
 
 
 def test_a_new_recipe_clears_the_metadata_of_the_last_run(gui):
@@ -2990,7 +3020,7 @@ def test_a_new_recipe_clears_the_metadata_of_the_last_run(gui):
     )
 
     assert instance.top_bar.metadata_label.text() == ""
-    assert not instance.top_bar.metadata_label.isVisibleTo(instance.top_bar)
+    assert not instance.top_bar.metadata_action.isVisible()
 
 
 # --------------------------------------------------------------------------
@@ -3193,7 +3223,7 @@ def test_the_summary_tab_sums_up_a_finished_run(gui):
     assert "Sequence: Main" in details
     assert "took 0:00." in details
     assert "pypts 0.9" in details
-    assert panel.no_report_label.isHidden()
+    assert panel.engineering_run_label.isHidden()
     assert panel.badges[ResultType.PASS].text().startswith("<b style='font-size:16px'>1</b>")
     assert panel.badges[ResultType.ERROR].isHidden()
     assert panel.pass_rate_label.text() == "50 % passed (1 of 2 judged steps)"
@@ -3213,16 +3243,25 @@ def test_the_summary_tab_sums_up_a_finished_run(gui):
     assert panel.files[FILE_RUN_LOG].path_label.isHidden(), "RunStarted named no run log"
 
 
-def test_an_engineering_retest_says_it_wrote_no_report(gui):
+def test_an_engineering_run_says_each_step_counts_with_its_latest_result(gui):
     instance, _outbox, inbox = gui
     load_demo_recipe(instance, inbox)
-    inbox.send(RunStarted(recipe_name="Wait demo", recipe_description="", write_report=False))
+    inbox.send(RunStarted(recipe_name="Wait demo", recipe_description="", keep_open=True))
     instance.poll_core()
     panel = instance.window.summary_panel
 
     assert panel.verdict_label.text() == "Running..."
-    assert not panel.no_report_label.isHidden()
-    assert panel.report_card.isHidden()
+    assert not panel.engineering_run_label.isHidden()
+    assert not panel.report_card.isHidden()
+
+
+def test_an_ordinary_run_does_not_say_it_is_an_engineering_run(gui):
+    instance, _outbox, inbox = gui
+    load_demo_recipe(instance, inbox)
+    inbox.send(RunStarted(recipe_name="Wait demo", recipe_description=""))
+    instance.poll_core()
+
+    assert instance.window.summary_panel.engineering_run_label.isHidden()
 
 
 def test_a_failure_clicked_on_the_summary_shows_the_step_on_the_run_tab(gui):
@@ -3836,12 +3875,13 @@ def test_the_engineering_menu_switches_the_table_and_the_label(gui):
     assert instance.engineering_label.isVisibleTo(instance.window) is True
     banner = instance.top_bar.engineering_label
     assert banner.text() == "With great engineering mode comes great responsibility"
-    assert not banner.isHidden()
+    assert instance.top_bar.engineering_banner_action.isVisible()
+    assert not banner.wordWrap(), "one line"
 
     instance.window.engineering_action.setChecked(False)
     assert instance.step_table.engineering_mode is False
     assert instance.engineering_label.isVisibleTo(instance.window) is False
-    assert banner.isHidden()
+    assert not instance.top_bar.engineering_banner_action.isVisible()
 
 
 def test_a_second_start_brings_a_minimised_window_back(gui):
@@ -3876,7 +3916,7 @@ def test_the_window_title_says_engineering_mode_while_it_is_on(gui):
     assert instance.window.windowTitle() == "pyPTS"
 
 
-def test_space_runs_only_the_picked_steps_without_a_report(gui):
+def test_space_runs_only_the_picked_steps_as_a_pass_of_the_engineering_run(gui):
     from PySide6.QtCore import Qt
 
     instance, outbox, inbox = gui
@@ -3888,7 +3928,7 @@ def test_space_runs_only_the_picked_steps_without_a_report(gui):
     instance.run_selected_steps()
 
     first_wait = event.sequences[0].steps[0].step_id
-    assert drain(outbox) == [StartSequence("Main", (first_wait,), False)]
+    assert drain(outbox) == [StartSequence("Main", (first_wait,), True)]
 
 
 def test_space_with_nothing_picked_sends_nothing(gui):
@@ -3917,7 +3957,7 @@ def test_space_outside_engineering_mode_sends_nothing(gui):
     assert drain(outbox) == []
 
 
-def test_start_in_engineering_mode_leaves_out_the_unticked_steps_with_a_report(gui):
+def test_start_in_engineering_mode_is_a_pass_without_the_unticked_steps(gui):
     instance, outbox, inbox = gui
     event = load_demo_recipe(instance, inbox)
     drain(outbox)
@@ -3939,6 +3979,116 @@ def test_the_engineering_menu_is_off_limits_during_a_run(gui):
 
     instance.show_run_finished(ResultType.DONE, ())
     assert instance.window.engineering_action.isEnabled() is True
+
+
+def an_open_engineering_run(instance, inbox):
+    """A loaded recipe, engineering mode on, and pass 1 of an engineering run over."""
+    from pypts.messages.run_events import PassFinished, PassStarted
+
+    event = load_demo_recipe(instance, inbox)
+    instance.window.engineering_action.setChecked(True)
+    inbox.send(RunStarted(recipe_name="Wait demo", recipe_description="", keep_open=True))
+    inbox.send(PassStarted(pass_number=1))
+    inbox.send(PassFinished(pass_number=1, result=ResultType.DONE))
+    instance.poll_core()
+    return event
+
+
+def test_between_passes_the_run_is_open_and_end_run_is_offered(gui):
+    from pypts.hmi.gui.run_state import RunState
+
+    instance, _outbox, inbox = gui
+    an_open_engineering_run(instance, inbox)
+
+    assert instance._run_state is RunState.RUN_OPEN
+    assert instance.top_bar.end_run_action.isVisible() or not instance.window.isVisible()
+    assert instance.top_bar.end_run_button.isEnabled() is True
+    assert instance.top_bar.start_button.isEnabled() is True
+    assert instance.window.engineering_action.isEnabled() is False
+
+
+def test_end_run_sends_end_run_and_run_finished_closes_the_run(gui):
+    from pypts.messages.run_events import EndRun, RunEnding
+
+    instance, outbox, inbox = gui
+    an_open_engineering_run(instance, inbox)
+    drain(outbox)
+
+    instance.top_bar.end_run_button.click()
+    assert drain(outbox) == [EndRun()]
+
+    inbox.send(RunEnding())
+    instance.poll_core()
+    assert instance.top_bar.end_run_button.isEnabled() is False
+    assert instance.top_bar.start_button.isEnabled() is False
+
+    inbox.send(RunFinished(result=ResultType.DONE))
+    instance.poll_core()
+    assert instance.top_bar.end_run_button.isEnabled() is False
+    assert instance.window.engineering_action.isEnabled() is True
+
+
+def test_engineering_mode_stays_on_while_the_run_is_open(gui):
+    instance, _outbox, inbox = gui
+    an_open_engineering_run(instance, inbox)
+
+    instance.set_engineering_mode(False)
+
+    assert instance.step_table.engineering_mode is True
+    assert instance.window.engineering_action.isChecked() is True
+
+
+def test_unloading_with_a_run_open_ends_the_run_first(gui):
+    from pypts.messages.core_hmi_communication import UnloadRecipe
+    from pypts.messages.run_events import EndRun
+
+    instance, outbox, inbox = gui
+    an_open_engineering_run(instance, inbox)
+    drain(outbox)
+
+    instance.unload_recipe()
+    assert drain(outbox) == [EndRun()]
+
+    inbox.send(RunFinished(result=ResultType.DONE))
+    instance.poll_core()
+    assert drain(outbox) == [UnloadRecipe()]
+
+
+def test_opening_a_recipe_with_a_run_open_ends_the_run_first(gui):
+    from pypts.messages.core_hmi_communication import LoadRecipe
+    from pypts.messages.run_events import EndRun
+
+    instance, outbox, inbox = gui
+    an_open_engineering_run(instance, inbox)
+    drain(outbox)
+
+    instance.open_recipe("C:/recipes/other.yml")
+    assert drain(outbox) == [EndRun()]
+
+    inbox.send(RunFinished(result=ResultType.DONE))
+    instance.poll_core()
+    assert drain(outbox) == [LoadRecipe("C:/recipes/other.yml")]
+
+
+def test_a_later_pass_keeps_the_table_and_a_skip_never_replaces_a_result(gui):
+    from pypts.messages.common_messages import StepOutcome
+    from pypts.messages.run_events import PassStarted, StepFinished
+
+    instance, _outbox, inbox = gui
+    event = an_open_engineering_run(instance, inbox)
+    first, second = event.sequences[0].steps[0], event.sequences[0].steps[1]
+    inbox.send(StepFinished(StepOutcome(first.step_id, first.step_name, ResultType.FAIL)))
+    inbox.send(StepFinished(StepOutcome(second.step_id, second.step_name, ResultType.PASS)))
+    instance.poll_core()
+
+    inbox.send(PassStarted(pass_number=2))
+    inbox.send(StepFinished(StepOutcome(first.step_id, first.step_name, ResultType.PASS)))
+    inbox.send(StepFinished(StepOutcome(second.step_id, second.step_name, ResultType.SKIP)))
+    instance.poll_core()
+
+    texts = result_column_texts(instance.step_table.table)
+    assert texts[0] == "PASS"
+    assert texts[1] == "PASS"
 
 
 # --------------------------------------------------------------------------

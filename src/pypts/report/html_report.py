@@ -168,15 +168,55 @@ def is_sequence_row(row: Row) -> bool:
 
 
 def group_rows(rows: list[Row]) -> list[tuple[str, list[Row]]]:
-    """Consecutive rows that share a sequence name, as (name, rows), in run order."""
+    """
+    Consecutive rows that share a sequence name and a pass, as (name, rows), in run order.
+
+    The pass is part of the key so that an engineering run's second pass of
+    `Main` is a group of its own rather than a continuation of the first.
+    """
     groups: list[tuple[str, list[Row]]] = []
+    last_pass = ""
     for row in rows:
         name = row.get("sequence_name", "")
-        if groups and groups[-1][0] == name:
+        run_pass = row.get("pass", "")
+        if groups and groups[-1][0] == name and last_pass == run_pass:
             groups[-1][1].append(row)
         else:
             groups.append((name, [row]))
+        last_pass = run_pass
     return groups
+
+
+def replaced_rows(rows: list[Row]) -> set[int]:
+    """
+    The rows a later attempt of the same step replaced, as `id(row)`.
+
+    An engineering run may run a step in several passes. Each step counts once,
+    with its latest result that was not SKIP - a SKIP only when the step has no
+    other. Every other row of it is replaced: still listed, never counted. A
+    run in which every step ran once replaces nothing.
+    """
+    current: dict[str, Row] = {}
+    for row in rows:
+        step_id = row.get("step_id", "")
+        if not step_id:
+            continue
+        if row.get("result", "") == "SKIP" and step_id in current:
+            continue
+        current[step_id] = row
+    replaced = set()
+    for row in rows:
+        step_id = row.get("step_id", "")
+        if step_id and current[step_id] is not row:
+            replaced.add(id(row))
+    return replaced
+
+
+def pass_label(run_pass: str) -> str:
+    """How a group header names its pass: "pass 2", or "run end" for the final teardown."""
+    if run_pass == "end":
+        return "run end"
+    return f"pass {run_pass}"
 
 
 def split_closing_row(name: str, rows: list[Row]) -> tuple[list[Row], Row | None]:
@@ -195,11 +235,16 @@ def split_closing_row(name: str, rows: list[Row]) -> tuple[list[Row], Row | None
     return rows, None
 
 
-def count_results(rows: list[Row]) -> dict[str, int]:
-    """How many steps ended in each result. Sequence rows are summaries, not steps."""
+def count_results(rows: list[Row], replaced: set[int] | None = None) -> dict[str, int]:
+    """
+    How many steps ended in each result. Sequence rows are summaries, not
+    steps, and a row in `replaced` (replaced_rows()) is an earlier attempt.
+    """
     counts: dict[str, int] = {}
     for row in rows:
         if is_sequence_row(row):
+            continue
+        if replaced is not None and id(row) in replaced:
             continue
         result = row.get("result", "")
         counts[result] = counts.get(result, 0) + 1
@@ -216,8 +261,12 @@ def ordered_results(counts: dict[str, int]) -> list[str]:
     return present
 
 
-def render_step(row: Row, index: int) -> str:
-    """One step as a <tbody>: its summary line and, if it has any, its hidden details."""
+def render_step(row: Row, index: int, replaced: bool = False) -> str:
+    """
+    One step as a <tbody>: its summary line and, if it has any, its hidden details.
+
+    A `replaced` row is an attempt a later pass superseded: muted, and marked so.
+    """
     result = row.get("result", "")
     css = result_class(result)
     step_label = row.get("step_name", "")
@@ -233,6 +282,8 @@ def render_step(row: Row, index: int) -> str:
     body_classes = ["step", css]
     if is_sequence_row(row):
         body_classes.append("sequence-end")
+    if replaced:
+        body_classes.append("replaced")
     if details:
         body_classes.append("has-details")
         toggle = (
@@ -246,6 +297,8 @@ def render_step(row: Row, index: int) -> str:
     step_name = html.escape(step_label)
     if is_sequence_row(row):
         step_name = f'<span class="sequence-mark">Sequence finished:</span> {step_name}'
+    if replaced:
+        step_name = f'<span class="replaced-mark">Replaced by a later attempt:</span> {step_name}'
     # The error's headline goes on the summary, so a failure reads without opening it.
     headline = error_headline(error_text)
     error_hint = ""
@@ -261,6 +314,7 @@ def render_step(row: Row, index: int) -> str:
         f'<td class="col-result"><span class="badge {css}">{html.escape(result)}</span></td>'
         f'<td class="col-step">{step_name}{error_hint}</td>'
         f'<td class="col-type">{html.escape(display_type(row.get("step_type", "")))}</td>'
+        f'<td class="col-started">{html.escape(row.get("started_at", ""))}</td>'
         f'<td class="col-duration">'
         f"{html.escape(format_duration(parse_seconds(row.get('duration_s', ''))))}</td>"
         "</tr>"
@@ -268,12 +322,11 @@ def render_step(row: Row, index: int) -> str:
     detail_row = ""
     if details:
         meta = (
-            f'<div class="detail-meta">Started {html.escape(row.get("started_at", ""))}'
-            f' &middot; step id {html.escape(row.get("step_id", ""))}</div>'
+            f'<div class="detail-meta">Step id {html.escape(row.get("step_id", ""))}</div>'
         )
         detail_row = (
             f'<tr class="details" id="d{index}" hidden><td></td>'
-            f'<td colspan="4">{details}{meta}</td></tr>'
+            f'<td colspan="5">{details}{meta}</td></tr>'
         )
     return (
         f'<tbody class="{" ".join(body_classes)}" data-result="{html.escape(result)}">'
@@ -281,9 +334,20 @@ def render_step(row: Row, index: int) -> str:
     )
 
 
-def render_group_header(name: str, steps: list[Row], closing: Row | None) -> str:
-    """The header line of one sequence group: its name, its steps' results, its own."""
-    counts = count_results(steps)
+def render_group_header(
+    name: str,
+    steps: list[Row],
+    closing: Row | None,
+    replaced: set[int] | None = None,
+    run_pass: str = "",
+) -> str:
+    """
+    The header line of one sequence group: its name, its steps' results, its own.
+
+    `run_pass` is the group's pass, named after the sequence when the run had
+    more than one (an engineering run); "" names none.
+    """
+    counts = count_results(steps, replaced)
     parts = []
     for result in ordered_results(counts):
         parts.append(
@@ -291,6 +355,8 @@ def render_group_header(name: str, steps: list[Row], closing: Row | None) -> str
             f"{html.escape(result)}</span>"
         )
     label = html.escape(name) if name else "(no sequence)"
+    if run_pass:
+        label = f"{label} &middot; {html.escape(pass_label(run_pass))}"
     outcome = ""
     if closing is not None:
         result = closing.get("result", "")
@@ -301,7 +367,7 @@ def render_group_header(name: str, steps: list[Row], closing: Row | None) -> str
             f'<span class="group-duration">{html.escape(duration)}</span></span>'
         )
     return (
-        '<tbody class="group"><tr><td colspan="5"><div class="group-line">'
+        '<tbody class="group"><tr><td colspan="6"><div class="group-line">'
         f'<span class="group-name">{label}</span>'
         f'<span class="group-counts">{"".join(parts)}</span>{outcome}'
         "</div></td></tr></tbody>"
@@ -334,11 +400,13 @@ def render_report(
     started_at = first_row.get("run_started_at", "")
     finished_at = first_row.get("run_finished_at", "")
 
-    counts = count_results(rows)
+    replaced = replaced_rows(rows)
+    counts = count_results(rows, replaced)
     step_total = sum(counts.values())
     problem_total = 0
     for result in PROBLEM_RESULTS:
         problem_total += counts.get(result, 0)
+    # Every attempt took its time, replaced ones included.
     step_time = 0.0
     for row in rows:
         if not is_sequence_row(row):
@@ -416,21 +484,32 @@ def render_report(
             "CSV written before pypts recorded the environment.</p>"
         )
 
+    # Groups name their pass only when there was more than one pass to tell
+    # apart: an ordinary run's rows all say "1".
+    passes = set()
+    for row in rows:
+        passes.add(row.get("pass", ""))
+    name_passes = len(passes) > 1
+
     body_parts = []
     index = 0
     for name, group in group_rows(rows):
         steps, closing = split_closing_row(name, group)
-        body_parts.append(render_group_header(name, steps, closing))
+        run_pass = ""
+        if name_passes:
+            run_pass = group[0].get("pass", "")
+        body_parts.append(render_group_header(name, steps, closing, replaced, run_pass))
         for row in steps:
-            body_parts.append(render_step(row, index))
+            body_parts.append(render_step(row, index, id(row) in replaced))
             index += 1
     if body_parts:
         table_html = (
             '<div class="table-wrap"><table class="steps"><colgroup><col class="c-toggle">'
             '<col class="c-result"><col class="c-step"><col class="c-type">'
-            '<col class="c-duration"></colgroup>'
+            '<col class="c-started"><col class="c-duration"></colgroup>'
             '<thead><tr><th><span class="sr-only">Details</span></th><th>Result</th>'
-            '<th>Step</th><th>Type</th><th class="col-duration">Duration</th></tr></thead>'
+            '<th>Step</th><th>Type</th><th class="col-started">Started</th>'
+            '<th class="col-duration">Duration</th></tr></thead>'
             + "".join(body_parts)
             + "</table></div>"
         )
@@ -609,7 +688,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
   overflow: clip; }
 table.steps { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 col.c-toggle { width: 36px; } col.c-result { width: 88px; } col.c-type { width: 130px; }
-col.c-duration { width: 100px; }
+col.c-duration { width: 100px; } col.c-started { width: 190px; }
+.col-started { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
 th { position: sticky; top: 0; z-index: 2; text-align: left; font-size: 12px; font-weight: 600;
   color: var(--muted); padding: 9px 10px; border-bottom: 1px solid var(--line);
   background: #fafbfc; }
@@ -633,6 +713,8 @@ tbody.step tr.summary:hover td { background: #f7f9fc; }
 tbody.step.r-SKIP .col-step { color: var(--muted); }
 tbody.sequence-end tr.summary td { color: var(--muted); font-size: 13px; }
 .sequence-mark { font-style: italic; }
+tbody.replaced tr.summary td { opacity: 0.55; }
+.replaced-mark { font-style: italic; color: var(--muted); }
 
 .toggle { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px;
   background: transparent; cursor: pointer; }
@@ -680,6 +762,7 @@ footer { margin-top: 24px; text-align: center; font-size: 12px; color: var(--mut
   .facts { grid-template-columns: 1fr; }
   .masthead { flex-wrap: wrap; }
   col.c-type { width: 0; } .col-type { display: none; }
+  col.c-started { width: 0; } .col-started { display: none; }
 }
 @media print {
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }

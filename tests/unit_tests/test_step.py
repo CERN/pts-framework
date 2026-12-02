@@ -40,7 +40,6 @@ from pypts.step.registry import STEP_TYPES, build_step
 from pypts.step.runtime import Runtime
 from pypts.step.sequence_step import SequenceStep
 from pypts.step.step import (
-    LEFT_OUT_REASON,
     MAX_LISTED_ITEMS,
     MAX_VALUE_CHARS,
     Step,
@@ -52,6 +51,7 @@ from pypts.step.step import (
     real_step_results,
     render_value,
     run_sequence,
+    run_teardown,
 )
 from pypts.step.user_interaction_step import UserInteractionStep
 from pypts.step.user_loading_step import UserLoadingStep
@@ -2366,7 +2366,7 @@ def test_a_global_that_was_never_set_is_a_step_error():
 # --------------------------------------------------------------------------
 
 
-def test_a_left_out_step_is_skipped_and_the_next_one_still_runs():
+def test_a_left_out_step_records_nothing_and_the_next_one_still_runs():
     ran = []
     one = Notes(ran, step_name="one")
     two = Notes(ran, step_name="two")
@@ -2376,20 +2376,32 @@ def test_a_left_out_step_is_skipped_and_the_next_one_still_runs():
     results = Step.run_steps(runtime, [one, two, three])
 
     assert ran == ["one", "three"]
-    assert [r.result for r in results] == [ResultType.DONE, ResultType.SKIP, ResultType.DONE]
-    assert results[1].error_info == LEFT_OUT_REASON
+    assert [r.step.name for r in results] == ["one", "three"]
+    assert [r.result for r in results] == [ResultType.DONE, ResultType.DONE]
 
 
-def test_a_left_out_step_settles_its_row_like_any_skipped_one():
+def test_a_left_out_step_emits_no_events():
+    """Its row keeps what an earlier pass of the run gave it."""
     events = []
     step = Notes([], step_name="left out")
     runtime = Runtime(emit=events.append, excluded_step_ids=frozenset({step.id}))
 
-    Step.run_steps(runtime, [step])
+    results = Step.run_steps(runtime, [step])
 
-    finished = [e for e in events if isinstance(e, StepFinished)]
-    assert len(finished) == 1
-    assert finished[0].outcome.result == ResultType.SKIP
+    assert results == []
+    assert events == []
+
+
+def test_a_left_out_step_records_nothing_after_a_stop_either():
+    """A stop skips the steps still to run - not the ones the pass left out."""
+    left_out = Notes([], step_name="left out")
+    remaining = Notes([], step_name="remaining")
+    runtime = Runtime(should_stop=lambda: True, excluded_step_ids=frozenset({left_out.id}))
+
+    results = Step.run_steps(runtime, [left_out, remaining])
+
+    assert [r.step.name for r in results] == ["remaining"]
+    assert results[0].result is ResultType.SKIP
 
 
 def test_a_left_out_step_is_never_held_before():
@@ -2419,21 +2431,25 @@ def test_a_teardown_step_can_be_left_out_too():
     assert ran == ["main", "cleanup two"]
 
 
-def test_a_left_out_group_skips_everything_inside_it():
+def test_a_left_out_group_records_nothing_of_itself_or_inside_it():
     ran = []
+    events = []
     inner = Notes(ran, step_name="inner")
     cleanup = Notes(ran, step_name="cleanup")
     called = group("G", steps=[inner], teardown_steps=[cleanup])
-    runtime = Runtime(excluded_step_ids=frozenset({called.id, inner.id, cleanup.id}))
+    runtime = Runtime(
+        emit=events.append, excluded_step_ids=frozenset({called.id, inner.id, cleanup.id})
+    )
 
     results = Step.run_steps(runtime, [called])
 
     assert ran == []
-    assert results[0].result is ResultType.SKIP
+    assert results == []
+    assert events == []
 
 
 def test_one_step_picked_inside_a_group_runs_alone():
-    """The group is entered only as the way in: its other rows, teardown too, are SKIP."""
+    """The group is entered only as the way in: its other rows, teardown too, record nothing."""
     ran = []
     picked = Notes(ran, step_name="picked")
     sibling = Notes(ran, step_name="sibling")
@@ -2441,9 +2457,43 @@ def test_one_step_picked_inside_a_group_runs_alone():
     called = group("G", steps=[sibling, picked], teardown_steps=[cleanup])
     runtime = Runtime(excluded_step_ids=frozenset({sibling.id, cleanup.id}))
 
-    Step.run_steps(runtime, [called])
+    results = Step.run_steps(runtime, [called])
 
     assert ran == ["picked"]
+    assert [r.step.name for r in results[0].subresults] == ["picked"]
+
+
+def test_run_teardown_runs_only_the_teardown_steps_and_names_the_sequence():
+    ran = []
+    events = []
+    sequence = FakeSequence(
+        steps=[Notes(ran, step_name="main")],
+        teardown_steps=[Notes(ran, step_name="cleanup one"), Notes(ran, step_name="cleanup two")],
+    )
+    runtime = Runtime(emit=events.append)
+
+    result, results = run_teardown(runtime, sequence)
+
+    assert ran == ["cleanup one", "cleanup two"]
+    assert result is ResultType.DONE
+    assert [r.step.name for r in results] == ["cleanup one", "cleanup two"]
+    assert isinstance(events[0], SequenceStarted)
+    assert isinstance(events[-1], SequenceFinished)
+    assert runtime.in_teardown is False
+
+
+def test_run_teardown_runs_to_the_end_after_a_stop_and_a_halt():
+    ran = []
+    sequence = FakeSequence(
+        steps=[], teardown_steps=[Notes(ran, step_name="one"), Notes(ran, step_name="two")]
+    )
+    runtime = Runtime(should_stop=lambda: True)
+    runtime.halt_reason = "Not run: halted."
+
+    _result, results = run_teardown(runtime, sequence)
+
+    assert ran == ["one", "two"]
+    assert all(r.result is ResultType.DONE for r in results)
 
 
 def test_no_left_out_steps_changes_nothing():

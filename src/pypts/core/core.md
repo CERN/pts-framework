@@ -47,18 +47,20 @@ boundary. CORE builds the four in-process links itself (plain `queue.Queue`, nam
 - **Recipe unloading** — `unload_recipe()` handles `UnloadRecipe`: it sets `self.recipe` to
   None (INFO `Recipe "<name>" unloaded.`; DEBUG only when nothing was loaded), sends the
   Sequencer `ForgetRecipe`, and answers the HMI `RecipeUnloaded` either way. It does not check
-  for a run in progress — the frontend does not offer it then, as for `LoadRecipe`.
+  for a run in progress — the frontend does not offer it then, as for `LoadRecipe`. An
+  engineering run open between passes is ended by the Sequencer before it forgets the recipe
+  (`sequencer/sequencer.md`); the GUI ends it itself first anyway (`hmi/gui/gui.md` §17).
 - **Starting a run** — `start_sequence()` answers `StartSequence` by sending
-  `RunSequence(self.recipe, sequence_name, excluded_step_ids, write_report)`. That is the
+  `RunSequence(self.recipe, sequence_name, excluded_step_ids, keep_open)`. That is the
   **only** way the recipe reaches the Sequencer, which keeps only the last run's until
   `ForgetRecipe`. The two engineering-mode fields are copied unread. With no recipe loaded —
   before the first load or after an unload — CORE refuses it itself and tells the operator.
-- **A run without a report** — `self.run_has_report` is set from each `RunStarted.write_report`
-  and put back to True once that run's `RunFinished` is routed. While it is False (the GUI's
-  engineering-mode retest) `RunStarted`, `SequenceStarted`, `RunMetadata` and
-  `RunFinished` go to the HMI only, no `GenerateReport` is sent, and `StepExecuted` is dropped
-  (one DEBUG line at `RunStarted` says so). CORE routes on the Sequencer's `RunStarted`, not on
-  the `StartSequence` it relayed, because the Sequencer may refuse the run.
+- **An engineering run** (`RunStarted.keep_open`) — routed like any run, plus its pass events:
+  `PassStarted` and `RunEnding` go to the Report and the HMI (`relay_run_event()`), so the
+  Report knows which pass a row belongs to; `PassFinished` goes to the HMI, followed by a
+  `GenerateReport` to the Report - a preview of the run so far after every pass. `EndRun` from
+  the HMI is relayed to the Sequencer unchanged. `run_open` stays True from `RunStarted` to
+  `RunFinished`, the time between passes included.
 - **Error reporting** — `handle_module_error()` writes two or three records per
   `ModuleError` (`logger/logging_rules.md` §7): one operator line at the level in
   `LOG_LEVEL_FOR_SEVERITY`, naming the part of the software through `describe_source()` /
@@ -191,12 +193,13 @@ connect (`sequencer/sequencer.md`).
 
 | Message | Goes to |
 |---|---|
-| `StopSequence`, `PauseSequence`, `ResumeSequence`, the three `User*Response` | Sequencer |
+| `StopSequence`, `PauseSequence`, `ResumeSequence`, `EndRun`, the three `User*Response` | Sequencer |
 | `UnloadRecipe` | handled by CORE, which then sends `ForgetRecipe` to the Sequencer and `RecipeUnloaded` to the HMI |
-| `RunStarted`, `SequenceStarted`, `RunMetadata` | Report **and** HMI (`relay_run_event()` for the first two); HMI only for a run without a report |
-| `RunFinished` | Report (followed by `GenerateReport` on the same queue) and HMI; HMI only for a run without a report |
+| `RunStarted`, `SequenceStarted`, `PassStarted`, `RunEnding`, `RunMetadata` | Report **and** HMI (`relay_run_event()` for all but the last) |
+| `RunFinished` | Report (followed by `GenerateReport` on the same queue) and HMI |
+| `PassFinished` | HMI, then `GenerateReport` to the Report (the preview) |
 | `SequenceFinished`, `StepStarted`, `StepFinished`, `RunPaused`, `RunResumed`, the three `User*Request` | HMI only |
-| `StepExecuted` | Report only — it must never cross the HMI boundary; dropped for a run without a report |
+| `StepExecuted` | Report only — it must never cross the HMI boundary |
 | `ReportGenerated` | HMI, as `StatusChanged` **and** `ReportReady(report_path, report_dir)` |
 | `ReportExported` (not sent yet) | HMI, as `StatusChanged` |
 

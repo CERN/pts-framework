@@ -281,7 +281,7 @@ upstream template) is still an open roadmap TODO before v1.0.
 
 | Qt element | Content |
 |---|---|
-| `addToolBar(top_bar)` | `TopBarContent(QToolBar)` — Open / Close / Recipe / Start / Pause / Stop / Report / Folder, each a `QToolButton` in `ToolButtonTextUnderIcon` with a small label (`_labelled_button()`, `OPEN_LABEL` … `REPORT_LABEL`, `REPORT_FOLDER_LABEL`; Start reads `RESUME_LABEL` while paused). `styles.py` gives them `padding: 2px 8px; font-size: 10px`. No sequence chooser (§5.3). The report button sits beside Stop and opens the last run's HTML report (`GUI.open_report()`, `GUI.report_path`). It is greyed while there is none: from the window opening, a run starting or a recipe unloading until `ReportReady` names one (`GUI._set_report_path()` → `TopBarContent.set_report_available()`), so an engineering retest, which writes no report, leaves it greyed. A report deleted since is a warning. Beside it, **Folder** (`report_folder_button`, `_REPORT_FOLDER_SVG`, never greyed) opens the folder `ReportReady` named (`GUI.open_report_folder()`, `GUI.report_dir`, cleared with `report_path`), the `paths.reports_dir` root before that or while a new run is on; a missing folder is a warning. Then the spacer and the run metadata (§10b) |
+| `addToolBar(top_bar)` | `TopBarContent(QToolBar)` — Open / Close / Recipe / Start / Pause / Stop / End run / Report / Folder, each a `QToolButton` in `ToolButtonTextUnderIcon` with a small label (`_labelled_button()`, `OPEN_LABEL` … `REPORT_LABEL`, `REPORT_FOLDER_LABEL`; Start reads `RESUME_LABEL` while paused). `styles.py` gives them `padding: 2px 8px; font-size: 10px`. No sequence chooser (§5.3). The report button sits beside Stop and opens the last run's HTML report (`GUI.open_report()`, `GUI.report_path`). It is greyed while there is none: from the window opening, a run starting or a recipe unloading until `ReportReady` names one (`GUI._set_report_path()` → `TopBarContent.set_report_available()`), and an engineering run's preview, rewritten after each pass, lights it between passes. A report deleted since is a warning. Beside it, **Folder** (`report_folder_button`, `_REPORT_FOLDER_SVG`, never greyed) opens the folder `ReportReady` named (`GUI.open_report_folder()`, `GUI.report_dir`, cleared with `report_path`), the `paths.reports_dir` root before that or while a new run is on; a missing folder is a warning. Then the spacer and the run metadata (§10b) |
 | `setMenuBar` (built in `_build_menu()`) | File (Open Recipe, Open Recent → §9, Unload Recipe → §16, Open Config — hands `config.ini` to the machine's default editor via `_open_in_text_editor()` (`QDesktopServices`, Notepad / `xdg-open` fallback), path on hover, Restart → §10a, Exit) / Edit (Recipe Editor — `open_recipe_creator()` starts `python -m pypts.helper_applications.recipe_creator [loaded recipe]` as its own process, never waited on; Recipe Editor v2 — `open_recipe_editor_v2()` starts `pypts.helper_applications.recipe_editor` the same way, both through `_start_recipe_tool()`; Engineering Mode — checkable, §17; Settings → §10c, with the Storage page, Clear recent recipes and Restore default settings → §10a) / View (Appearance — Settings on its Appearance page; Full Screen, F11) / About (GitHub, Wiki - both open a URL, §12) |
 | `recipe_label` (`QLabel`) | "Loaded…" / "Running…" / "Done - {recipe}", above the splitter, alone in its row |
 | `QSplitter` 52/48 | left: `view_tabs` over `left_stack`; right: a pane holding `run_progress` over `CenterContent` |
@@ -1000,7 +1000,11 @@ the machine running it.
 engineering-mode banner, `engineering_label`, comes after it — §17), and shows
 what the run has learned about the unit on the bench — `serial_number: SN-0042` — so the
 operator can see which unit the bench believes is in front of them without opening a
-report.
+report. Both labels are shown and hidden through their toolbar actions
+(`metadata_action`, `engineering_banner_action`), never on the widget: a widget hidden
+before it is added to a `QToolBar` is never laid out (fixed 2026-12-01 - neither ever
+showed). The banner is one line, about 345 px at 13 px bold, so it fits beside the buttons
+in the default 1280 px window.
 
 It is filled by `show_run_metadata()`, from the `RunMetadata` event CORE relays from the
 Sequencer, and emptied by `clear_run_metadata()` on `RecipeLoaded`: a different recipe
@@ -1271,9 +1275,20 @@ needed.
 
 The name cell carries, beside the id and the `StepSource`: `_DEPTH_ROLE`, `_GROUP_ROLE`,
 `_EXPANDED_ROLE` and `_NAME_ROLE` (the bare name). Its text is `_name_text()`: four spaces per
-depth level, and a group gets `▸` folded / `▾` unfolded before its name. A plain top-level step
-reads exactly as its name. (`▶`/`▼` and `►` were tried: in the table font the pair renders at
-different sizes.)
+depth level, and a group gets `▸` folded / `▾` unfolded before its name, after one space
+(`_ARROW_LEAD`). A plain top-level step reads exactly as its name. (`▶`/`▼` and `►` were tried:
+in the table font the pair renders at different sizes.)
+
+**The arrow's box (2026-12-01).** So the arrow reads as something to click, the name column has
+its own painter, `_FoldArrowDelegate` (`setItemDelegateForColumn(0, ...)`): the cell as usual,
+then a 1 px rounded square (`_ARROW_BOX_RADIUS_PX`) round a group's arrow - `button_border` on
+light, the dark theme's `accent_text` at `_DARK_BOX_ALPHA` on dark (`set_dark()` passes the
+theme on). Drawn, not part of the text, so the folding, the YAML panel and the text the tests
+read are unchanged; the `_ARROW_LEAD` space is what leaves room for it at the cell's edge.
+`arrow_box()` (module level) is the one calculation for the drawing and the click: the
+style's own text rectangle (`SE_ItemViewItemText`, so the tick box before the name is allowed
+for), the style's text margin (`PM_FocusFrameHMargin`), the indent and the lead space, on the
+first line of a name that wraps; a square of the glyph's ascent plus `_ARROW_BOX_PAD_PX`.
 
 `_apply_folding()` is one pass down the table: after a folded group, every deeper row is hidden
 until a row at its depth or shallower. Folding an outer group keeps the state of the groups
@@ -1284,8 +1299,11 @@ gets folded away, the panel closes.
 - **Groups start folded** — every `show_sequence()` (a load, a sequence switch) folds all.
 - **A run unfolds nothing.** `mark_running()` scrolls to `_visible_row_for(row)`: the row, or
   the nearest showing group above it. Folding and unfolding still work during a run.
-- **In engineering mode (§17)** a click selects instead, so the double-click — on any
-  column, the name included — is the only way to toggle a group with the mouse.
+- **In engineering mode (§17)** a click selects instead - except a click on the group's
+  **arrow**, which still toggles it (`arrow_span(row)`: the box drawn round it,
+  `arrow_box()`, with `_ARROW_SLACK_PX` either side; the press position comes from an event
+  filter on the viewport, `_press_position`). The double-click toggles on any column, the name
+  included.
 - **Toggle:** a click on a group's **name** (arrow included) toggles it; a **double-click**
   anywhere on the row toggles it once. A double-click arrives as `cellClicked` then
   `cellDoubleClicked` (checked): on the name the click already toggled, so
@@ -1335,12 +1353,14 @@ DEBUG hooks and offer no command.
 | `RunStarted` / `RunFinished` | reset | `RunFinished`: Start lit, Pause grey | `RunFinished`: the run summary (below) |
 
 **One owner.** `GUI._run_state` — a `RunState` (`run_state.py`): IDLE, RUNNING, PAUSING,
-PAUSED, FINISHED or STOPPED — is the only copy of where the run is, and `_set_run_state()`
+PAUSED, FINISHED, STOPPED, RUN_OPEN (an engineering run between passes) or ENDING (its
+teardown at End run) — is the only copy of where the run is, and `_set_run_state()`
 is its only writer. The setter renders everything the state determines: the status-bar
 word (the member's value), `TopBarContent.set_paused(state.paused)` (which just shows
 `_shows_resume` plus the Start/Pause enabled states while a run is on, and never resets
 anything itself), and the enabled state of what a run forbids — recipe opening, Restart,
-engineering mode (`state.in_progress`). Start is `_start_or_resume`: it sends
+engineering mode (`state.in_progress`: RUNNING, PAUSING, PAUSED, ENDING; engineering mode
+also while an engineering run is open, §17). Start is `_start_or_resume`: it sends
 `ResumeSequence` while `_run_state.paused` (PAUSING or PAUSED), `StartSequence` otherwise.
 Start resumes from the click on (PAUSING), not from `RunPaused` (PAUSED), because the hold
 only begins when the current step ends — a long wait — and Resume is also how a pause that
@@ -1352,7 +1372,7 @@ verdict and no counts: the picture area shows those (§18, "After a run"). Whate
 pause, a Resume or a `RunResumed` left is replaced.
 
 **Status bar.** One state word for the run — the `RunState` value `_set_run_state()` shows:
-Idle, Running, Pausing, Paused, Finished or Stopped. CORE's "Report generated: <path>"
+Idle, Running, Pausing, Paused, Finished, Stopped, Run open or Ending run. CORE's "Report generated: <path>"
 `StatusChanged` arrives right after `RunFinished`; the `ReportReady` behind it puts the
 state word back.
 
@@ -1382,17 +1402,17 @@ whole. **No new message:** everything comes from the events the window already h
 | File | What |
 |---|---|
 | `run_record.py` | `RunRecord` — no Qt. One run, from `RunStarted` on: `RunRecord.start(event, sequence_name, recipe, now, wall)`; `step_started()` / `step_finished()` / `finish()` / `set_metadata()` / `report_ready()`; then `duration()`, `counts()`, `counts_text()`, `pass_rate_text()`, `failures()`, `slowest()` (`StepTime`, `SLOWEST_COUNT` = 5), `run_folder()`, `csv_path()` |
-| `summary_panel.py` | `SummaryPanel` — the view: `set_recipe()`, `set_record()`, `refresh()`, `set_dark()`; signals `failure_clicked(UUID)` and `open_requested(str)`. `SummaryBadge`, the card `_Card`, a file row `_FileRow`; the texts `NO_RUN_TEXT`, `NO_RECIPE_TEXT`, `NO_FAILURES_TEXT`, `NO_TIMES_TEXT`, `NO_REPORT_TEXT`, `REPORT_PENDING_TEXT`; the file names `FILES` |
+| `summary_panel.py` | `SummaryPanel` — the view: `set_recipe()`, `set_record()`, `refresh()`, `set_dark()`; signals `failure_clicked(UUID)` and `open_requested(str)`. `SummaryBadge`, the card `_Card`, a file row `_FileRow`; the texts `NO_RUN_TEXT`, `NO_RECIPE_TEXT`, `NO_FAILURES_TEXT`, `NO_TIMES_TEXT`, `ENGINEERING_RUN_TEXT`, `REPORT_PENDING_TEXT`; the file names `FILES` |
 
 The page, in a scroll area — before the first run, `No run yet.` and the loaded recipe
 (name, version, how many sequences, the main one); after it, four cards:
 
 | Card | Shows |
 |---|---|
-| RESULT | the run's verdict on its chip (`Running...` until `RunFinished`); the recipe and its version; `Sequence: <name>` — the one this window last asked to run (`GUI.start_sequence()` remembers it: `RunStarted` does not name it); `Started <local time> · took 4:07.3` (`still running` before the end); `pypts <version>`; for an engineering retest (`write_report` False), that it wrote no report |
+| RESULT | the run's verdict on its chip (`Running...` until `RunFinished`); the recipe and its version; `Sequence: <name>` — the one this window last asked to run (`GUI.start_sequence()` remembers it: `RunStarted` does not name it); `Started <local time> · took 4:07.3` (`still running` before the end); `pypts <version>`; for an engineering run (`keep_open`), `ENGINEERING_RUN_TEXT`: each step counts with its latest result that was not SKIP (`RunRecord.step_finished()` replaces a step's earlier result in place, never with a SKIP) |
 | METRICS | one badge per verdict that occurred, in `run_display.COUNT_ORDER`, and TOTAL; the pass rate — PASS over PASS + FAIL + ERROR, the steps that were judged (`92 % passed (12 of 13 judged steps)`), hidden when none was; the 5 slowest steps with their times |
 | FAILURES | every FAIL and ERROR step on its chip, as a link, with its reason; else `No failures.` A click: `GUI.show_failure()` opens the Run tab, scrolls the row into view (`StepTableContent.scroll_to_step()`) and looks back at the step (§19) — the step card shows it, and a click outside the step table ends it as usual |
-| UNIT & REPORT | the `report_metadata` values (`serial_number: SN-1`); the run's files — Report, Results (CSV), Run log, Run folder — each by its last part (the whole path on hover) with an **Open** button: `GUI.open_run_file()` hands it to `QDesktopServices`; one that is gone, or that nothing opens, is a WARNING (`report_problem`). Before `ReportReady`: `The report is written when the run ends.` Hidden for a retest with no metadata and no run log |
+| UNIT & REPORT | the `report_metadata` values (`serial_number: SN-1`); the run's files — Report, Results (CSV), Run log, Run folder — each by its last part (the whole path on hover) with an **Open** button: `GUI.open_run_file()` hands it to `QDesktopServices`; one that is gone, or that nothing opens, is a WARNING (`report_problem`). Before `ReportReady`: `The report is written when the run ends.` (an engineering run has a preview after each pass) |
 
 **What counts** is what the step card and `RunProgress` count: not a `Sequence` call row —
 the group rows come from the `RecipeLoaded` the run started under. **Times** are the GUI's
@@ -1511,18 +1531,28 @@ cached test modules — is in `core/core.md` and `sequencer/sequencer.md`.
 ## 17. Engineering mode (2026-10-12)
 
 Edit → **Engineering Mode** (`engineering_action`, checkable, after Recipe Editor v2) turns the
-step table into a picker for two things:
+step table into a picker, and every Start and Space into a **pass of one engineering run**
+(`StartSequence(keep_open=True)`, `sequencer/sequencer.md` → *Runs and passes*): the first
+opens the run - its folder, run log, report, globals and devices - and every later one runs
+in the same run, until **End run**.
 
-- **Quick retest — Space.** Click / Ctrl-click / Shift-click rows, press Space: only those
-  steps run. No report and no run folder; the run is logged in the session log.
+- **Start** runs every ticked step, ticked teardown rows included.
+- **Space — retest.** Click / Ctrl-click / Shift-click rows, press Space: only those steps run.
 - **Leave steps out — the tick boxes.** Every name cell gets a tick box; an unticked row is
-  greyed (`text_muted`; only the colour changes, never the font, so rows stay put). Start then runs an ordinary run, **with** its report, and the
-  unticked steps come back `SKIP` with `Not run: left out in engineering mode.`
+  greyed (`text_muted`; only the colour changes, never the font, so rows stay put). A step a
+  pass leaves out records nothing: its row keeps what an earlier pass gave it.
+- **End run** (the top bar, §17 below) closes the run: the whole teardown list runs once more,
+  the devices close, and the final report is written. Between passes the report is a preview
+  (`IN PROGRESS`), rewritten after each pass.
+
+A step's result is its latest that was not SKIP: a later pass replaces it, a pass that was
+stopped or halted before reaching it does not. The step table (`show_outcome()`), the Summary
+tab (`RunRecord.step_finished()`), `RunFinished` and the HTML report all follow that rule.
 
 **The recipe stays in CORE.** The GUI sends step UUIDs it already has (`StepSummary.step_id`)
-as `StartSequence.excluded_step_ids`; the step layer does the skipping (`step/step.md` §3,
+as `StartSequence.excluded_step_ids`; the step layer does the leaving out (`step/step.md` §3,
 `sequencer/sequencer.md`, `core/core.md`). GUI only — the CLI, headless mode and `Pts` keep
-the defaults.
+the defaults, one pass per run.
 
 **The window** (`gui.py`):
 
@@ -1531,9 +1561,17 @@ the defaults.
 | `set_engineering_mode(on)` | `engineering_action.toggled` lands here: INFO `Engineering mode switched on.` / `... off.`, `step_table.set_engineering_mode(on)`, the status bar's `engineering_label` (`ENGINEERING MODE`, `QLabel#engineeringLabel`, `palette.danger`) shown or hidden, `top_bar.set_engineering_mode(on)` — the toolbar's right corner shows `top_bar.ENGINEERING_BANNER_TEXT` ("With great engineering mode comes great responsibility", `QLabel#engineeringBanner`, 13 px bold, `palette.danger`) — and `update_window_title()`. |
 | `update_window_title()` | The one place the window title is set after construction: `pyPTS`, or `pyPTS: <recipe name>` with a recipe loaded (`current_recipe`), plus `ENGINEERING_TITLE_SUFFIX` (`  [ENGINEERING MODE]`) while the mode is on — so the taskbar shows the mode too. Also called by `show_recipe_loaded()` and `show_recipe_unloaded()`. |
 | `retest_shortcut` | A `QShortcut` for Space on the step table, `WidgetWithChildrenShortcut` — so it fires only while the table has the focus, and a space typed into the interaction panel stays a space. Calls `run_selected_steps()`. |
-| `run_selected_steps()` | Sends `start_sequence(<the sequence on show>, step_table.retest_exclusions(), write_report=False)`. Does nothing (one DEBUG line) outside engineering mode, with no recipe, during a run, or when nothing picked would run. |
-| `_start_or_resume()` | In engineering mode, Start sends `step_table.left_out_exclusions()` with the report. Resume is unchanged. |
-| `show_run_started()` / `show_run_finished()` | Grey and restore `engineering_action`: the mode cannot change during a run. |
+| `run_selected_steps()` | Sends `start_sequence(<the sequence on show>, step_table.retest_exclusions(), keep_open=True)`. Does nothing (one DEBUG line) outside engineering mode, with no recipe, while steps run, or when nothing picked would run. |
+| `_start_or_resume()` | In engineering mode, Start sends `step_table.left_out_exclusions()` with `keep_open=True`. Resume is unchanged. |
+| `_engineering_run_open`, `_run_dir` | Set from `RunStarted` (`keep_open`, `run_dir`), cleared on `RunFinished`: an engineering run is open, passes and the time between them included. |
+| `_set_run_state()` | Greys `engineering_action` while steps run **and** while an engineering run is open: the mode cannot change until End run. `set_engineering_mode(False)` refuses too (INFO `Engineering mode stays on while the run is open. End the run first.`, the action ticked again with its signals blocked). |
+| `show_pass_started(event)` | Pass 1 came with `RunStarted`, which set the window up. A later pass does not reset the table: `top_bar.show_run_started()`, `step_table.set_running(True)`, `run_progress.reset()`, `center.run_started(_run_dir)` (a fresh live view), the Run tab; the label `Running pass N of <recipe>...`; `RunState.RUNNING`. |
+| `show_pass_finished(event)` | `step_table.set_running(False)`, `top_bar.show_run_finished()` (controls back, End run enabled), `center.run_finished(<pass result>)`, the Summary tab refreshed and pulsing, the label `Pass N: <RESULT> - the run stays open until End run`, `RunState.RUN_OPEN` (status word `Run open`, not in progress). |
+| `end_run()` | The End run button: `HmiClient.end_run()` (`EndRun`). |
+| `top_bar.end_run_button` | `END_RUN_LABEL` ("End run", `_END_RUN_SVG` in `palette.icon_stop`), after Stop. Shown only in engineering mode - through its toolbar action, `end_run_action`, which `TopBarContent.set_engineering_mode()` shows and hides (a widget in a `QToolBar` is hidden through its action). Enabled while an engineering run is open and nothing runs (`set_run_open()`, `_refresh_end_run()`); its tooltip says why not otherwise. `show_run_ending()` greys every run control while the teardown runs. |
+| `show_run_ending()` | `top_bar.show_run_ending()` (every control greyed), the table running, a fresh live view for the teardown, the label `Ending the run of <recipe>...`, `RunState.ENDING` (in progress). |
+| `show_run_finished()` | Clears `_engineering_run_open` and `top_bar.set_run_open(False)`, as well as what it always did; then runs `_after_run_end` if an open or an unload was waiting for the run to end. |
+| `open_recipe()` / `unload_recipe()` | With an engineering run open (between passes - while steps run both are greyed): INFO `The engineering run ends before another recipe is opened.` / `... before the recipe is unloaded.`, the open or unload kept in `_after_run_end`, and `end_run()`; it happens on the run's `RunFinished`. Loading straight away would repaint the table under the run's teardown events. |
 
 **The step table** (`step_table.py`):
 
@@ -1561,13 +1599,16 @@ the defaults.
   a called sequence therefore runs that step and enters its groups, and nothing else — their
   teardown included.
 - **`left_out_exclusions()`** — every unticked row's id; `()` outside the mode.
-- **Frozen during a run**: `set_running(True)` removes `ItemIsUserCheckable` (the ticks stay)
-  and selection clicks are ignored; `set_running(False)` gives both back. The selection
-  survives the run, so Space repeats the retest.
+- **Frozen while steps run**: `set_running(True)` removes `ItemIsUserCheckable` (the ticks
+  stay) and selection clicks are ignored; `set_running(False)` gives both back - between
+  passes as after a run. The selection survives the pass, so Space repeats the retest.
+- **A SKIP never replaces a result** (`show_outcome()`): `_kept_outcomes` holds each row's
+  last result that was not SKIP since `reset_to_pending()` (a new run); a SKIP outcome shows
+  that one instead, when there is one.
 - **Session only, and clean every time.** `show_sequence()` (a load, a sequence switch),
   `clear()` (an unload) and switching the mode off drop the selection and the ticks; nothing is
   written to `config.ini`. `set_dark()` repaints the selection and grey in the new theme.
-- Folding: §12b — double-click only while the mode is on.
+- Folding: §12b — the arrow, or a double-click, while the mode is on.
 
 ---
 

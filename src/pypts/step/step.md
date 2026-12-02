@@ -538,16 +538,22 @@ not details:
   its own reason text — before this, both simply dropped the remaining steps and left their
   rows pending forever.
 - **Engineering mode leaves steps out by id.** `Runtime.excluded_step_ids` (a frozenset of
-  step UUIDs, empty unless the GUI's engineering mode started the run) is checked per step in
-  `run_steps()`: a step in it is run with `skip_reason=LEFT_OUT_REASON`
-  (`"Not run: left out in engineering mode."`, a constant in `step.py`), so it emits the full
-  trio and comes back `SKIP` like any skipped step. Unlike the list-wide reason of a halt or a
-  Stop, it is **this step's alone** (`step_skip` in the loop): the next step runs. It is never
-  held before, and it applies in teardown lists too (`run_to_end` does not exempt it) — the
-  engineer may leave out any row. A left-out Sequence step settles its children through
-  `_skip_contents()`; a Sequence step that is *not* left out is entered, and only the steps
-  inside it that are listed come back `SKIP` — which is how picking one step inside a called
-  sequence runs that step alone.
+  step UUIDs, empty unless the GUI's engineering mode started the pass) is checked first for
+  every step in `run_steps()`: a step in it is **passed over without a trace** - no events, no
+  result, no operator line (one DEBUG line) - so its row keeps whatever an earlier pass of the
+  engineering run gave it (`sequencer/sequencer.md` → *Runs and passes*). It is never held
+  before, and it does not end the list: the next step runs. It applies in teardown lists too
+  (`run_to_end` does not exempt it) — the engineer may leave out any row — and in a list a
+  stop or a halt is skipping: only the steps that were to run come back `SKIP`. A left-out
+  Sequence step records nothing of itself or inside it; a Sequence step that is *not* left out
+  is entered, and only the steps inside it that are not listed run — which is how picking one
+  step inside a called sequence runs that step alone, its group row aggregating only that.
+- **`run_teardown(runtime, sequence)`** — an engineering run's end: only the teardown steps of
+  the run's first sequence, every one of them whatever the passes left out, inside
+  `entering(sequence.name)` with `in_teardown` set and `run_to_end=True` (no hold, no stop, no
+  halt), between `SequenceStarted` and `SequenceFinished`; INFO `Sequence '<name>' teardown
+  started: N steps.` and `Sequence '<name>' teardown finished: RESULT - counts, T s.`. Returns
+  `(verdict, results)` like `run_sequence()`.
 - **A halt ends the whole run, at any depth.** Halting sets `runtime.halt_reason`, which every
   step list of the run checks beside the stop flag — so a halt inside a called sequence skips
   the rest of that sequence *and* of every sequence around it (§2.8). Teardown lists never

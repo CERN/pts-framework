@@ -27,7 +27,8 @@ step's `graph:` from these files, at `stream_csv_path(RunStarted.run_dir, graph)
   (`ValueError` when the lengths differ). Thread-safe; each push is flushed, so a reader sees it at once.
 - `Stream.close()`, `Stream.closed`, `Stream.name`, `Stream.path`, `Stream.unit`.
 - `StreamSession(folder)` — one per run, a context manager that makes itself the active
-  session. `register()`, `has_stream()`, `records_streams` (folder is not None), `close()`.
+  session. `register()`, `begin_pass()`, `has_stream()`, `records_streams` (folder is not
+  None), `close()`.
   `has_stream(name)` compares file-safe names (the rule `stream_csv_path` uses), so
   after `register("ch 1")` `has_stream("ch_1")` is True - the same name the GUI reads.
 - A script outside PyPTS uses it the same way: `with StreamSession(folder): ...`.
@@ -43,6 +44,11 @@ step's `graph:` from these files, at `stream_csv_path(RunStarted.run_dir, graph)
   nothing (path None, one DEBUG line), so no handle is opened that nobody would close.
 - Registering a name again opens a new `Stream` on the same file, which appends; the header is
   written only when the file is new or empty.
+- **Passes** (an engineering run, `sequencer/sequencer.md`): the Sequencer calls `begin_pass()`
+  before each pass. The first registration of a name in a later pass that an earlier pass
+  recorded closes that name's earlier `Stream`s and opens the file afresh (`Stream(...,
+  fresh=True)`, mode `w`, header written again): a retest keeps only its own samples. Within a
+  pass a name appends as above; a name the pass does not register keeps its file as it was.
 - `StreamSession(None)` means streams are off (no run folder): `register()` returns a `Stream`
   with `path` None that writes nothing, and logs one WARNING per session.
 

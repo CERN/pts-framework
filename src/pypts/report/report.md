@@ -57,6 +57,14 @@ makes one itself when `RunStarted` names none.
   `<file_stem()>.html` and sends `ReportGenerated(report_path)`; `render_html()` picks the
   run-level row and the metadata and hands them to `html_report.render_report()` (see *The
   HTML page* below). With no run recorded it is a WARNING and nothing is sent.
+- **An engineering run** (`RunStarted.keep_open`, `sequencer/sequencer.md` → *Runs and
+  passes*) — one folder, one CSV, across all its passes. `PassStarted` sets `current_pass`
+  (the pass number) and `RunEnding` sets it to `END_PASS` (`end`) for the final teardown's
+  rows; every row carries it in the `pass` column (an ordinary run's rows all say `1`). CORE
+  sends a `GenerateReport` after each `PassFinished`: `generate_report()` does **not** close
+  the CSV, so the page is a preview of the run so far (`IN PROGRESS`, no `run_result` yet)
+  and the CSV keeps growing. `html_path` remembers the last page written; a later one under
+  another name (the board id was learned since) removes it, so the folder ends with one HTML.
 - **Regenerable from the CSV — rows only** — every run-level value is on every row, and
   `rows_from_csv(path)` returns a past run's rows from its CSV, which can be put in `self.rows`. But `render_html()`
   takes no rows argument — it reads `self.rows` — and it takes the metadata *names* from
@@ -85,9 +93,12 @@ HTML rebuilt with `rows_from_csv()` shows no metadata whatever the CSV's vintage
 |-------|---------|
 | `RUN_COLUMNS` (repeated on every row) | `recipe_name`, `recipe_description`, `recipe_version`, `pypts_version`, `run_started_at`, `run_finished_at`, `run_result`, `host_name`, `platform`, `python_version` |
 | metadata | `meta_<name>` per `report_metadata` name, in recipe order |
-| `STEP_COLUMNS` | `sequence_name`, `step_name`, `step_id`, `step_type`, `result`, `inputs`, `outputs`, `error_info`, `started_at`, `duration_s` |
+| `STEP_COLUMNS` | `pass`, `sequence_name`, `step_name`, `step_id`, `step_type`, `result`, `inputs`, `outputs`, `error_info`, `started_at`, `duration_s` |
 
-`inputs` / `outputs` are JSON (`default=str`); times are local `YYYY-mm-dd HH:MM:SS`;
+`inputs` / `outputs` are JSON (`default=str`); the run's times are local `YYYY-mm-dd HH:MM:SS`;
+`started_at` - when the step began, read off the OS clock (`StepExecuted.started_at`,
+`time.time()`) - is local time to the millisecond with no zone, `2026-12-01 14:25:30.123`
+(`step_start_text()`; whole seconds in a CSV from before 2026-12-01);
 `run_finished_at`, `run_result` and metadata cells are empty in the flushed rows until
 `rewrite_csv()`. `run_finished_at`, `host_name`, `platform` and `python_version` were added
 2026-11-02; a CSV from before has none of them, and `rows_from_csv()` still reads it (the
@@ -121,19 +132,27 @@ From top to bottom:
   always opens a row, class `fact-row-start`, so Finished sits beside it on the right);
   `ENVIRONMENT_FIELDS`. A CSV with no environment columns shows one "Not recorded" line.
 - **Steps table** — buttons *Problems only*, *All results*, *Show all details*, *Hide all
-  details*; a sticky header. Rows are grouped by consecutive `sequence_name`
-  (`group_rows()`): each group has a header with its per-result counts. The sequence's own
+  details*; a sticky header. Rows are grouped by consecutive `sequence_name` and `pass`
+  (`group_rows()`): each group has a header with its per-result counts, and - when the run
+  had more than one pass - its pass (`Main · pass 2`, `Main · run end`, `pass_label()`). The sequence's own
   row (`step_type == SEQUENCE_STEP_TYPE`) comes after its steps; when it is the group's last
   row and names the group, `split_closing_row()` moves its result and duration onto the
   header instead of a row. Any other sequence row stays as a muted "Sequence finished:" row.
   Every step row is **collapsed**: a summary line (toggle button, result badge, name, type
-  without its `Step` suffix, duration via `format_duration()`), and under the name the
+  without its `Step` suffix, `started_at` in a *Started* column, duration via
+  `format_duration()`), and under the name the
   error's headline (`error_headline()`: a traceback's last line, otherwise the first line).
   The hidden detail row holds the full error (scrolled to its end on opening), the inputs
   and outputs side by side as indented JSON (`pretty_json()`; empty objects are left out),
-  and the start time and step id. A row with nothing to show has no toggle.
+  and the step id. A row with nothing to show has no toggle. On a narrow window (820 px or
+  less) the Type and Started columns are hidden.
 - **Counting** — sequence rows are summaries, not steps: `count_results()` skips them, for
-  the tiles, chips and group counts alike.
+  the tiles, chips and group counts alike. It also skips **replaced** rows
+  (`replaced_rows()`, by `step_id`): an engineering run counts each step once, with its latest
+  row that was not SKIP (a SKIP only when the step has no other). A replaced row is still
+  listed, muted (`tbody.replaced`), its name after `Replaced by a later attempt:`. Rows with
+  no `step_id`, and a run in which every step ran once, replace nothing. Computed from the
+  rows alone, so a rebuild from the CSV counts the same.
 - **Print** — colours kept (`print-color-adjust: exact`), buttons hidden, every detail row
   shown in full, filtered rows stay hidden (it prints what is on screen).
 
@@ -149,7 +168,7 @@ consecutive flat groups, not indented — the CSV records no nesting depth.
 | State | Condition |
 |-------|-----------|
 | No run open | `run_dir is None` — `finish_run` returns early, `generate_report` warns; `record_step` warns whenever `csv_writer is None` |
-| Run open | `run_dir` set, CSV open and growing |
+| Run open | `run_dir` set, CSV open and growing - an engineering run's between its passes too, a preview HTML beside it |
 | Run finished | `run_dir` set, CSV closed, rewritten and renamed (`csv_path` follows it), `run_result` set |
 | Stopped | `running = False`, CSV closed |
 

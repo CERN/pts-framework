@@ -57,8 +57,9 @@ class RunRecord:
     #: The sequence the GUI asked to run; "" when it did not start this run.
     sequence_name: str
     pypts_version: str
-    #: False for an engineering-mode retest: no run folder, no report.
-    write_report: bool
+    #: True for an engineering run: it stays open across passes, and each
+    #: step counts with its latest result that was not SKIP.
+    keep_open: bool
     started_wall: datetime
     started_at: float
     run_dir: str = ""
@@ -103,7 +104,7 @@ class RunRecord:
             recipe_version=recipe_version,
             sequence_name=sequence_name,
             pypts_version=event.pypts_version,
-            write_report=event.write_report,
+            keep_open=event.keep_open,
             started_wall=wall,
             started_at=now,
             run_dir=event.run_dir,
@@ -115,10 +116,21 @@ class RunRecord:
         self._step_starts[step_id] = now
 
     def step_finished(self, outcome: StepOutcome, now: float) -> None:
+        """
+        One step's result. A step an engineering run runs again replaces its
+        earlier result in place - except with a SKIP, which never replaces one.
+        """
         if outcome.step_id in self.group_ids:
             return
-        self.outcomes.append(outcome)
         started = self._step_starts.pop(outcome.step_id, None)
+        for position, earlier in enumerate(self.outcomes):
+            if earlier.step_id == outcome.step_id:
+                if outcome.result is not ResultType.SKIP:
+                    self.outcomes[position] = outcome
+                    if started is not None:
+                        self._durations[outcome.step_id] = now - started
+                return
+        self.outcomes.append(outcome)
         if started is not None:
             self._durations[outcome.step_id] = now - started
 

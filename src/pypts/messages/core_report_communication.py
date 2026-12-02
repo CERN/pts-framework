@@ -9,7 +9,9 @@ Most of the CORE->Report traffic is run events forwarded from the Sequencer:
 RunStarted opens the run's folder and its incremental CSV, each StepExecuted
 appends one row, RunFinished closes the CSV, and the GenerateReport CORE sends
 right after it turns the rows into the run's HTML report. The Report answers
-with ReportGenerated, which CORE relays to the operator as ReportReady.
+with ReportGenerated, which CORE relays to the operator as ReportReady. An
+engineering run adds PassStarted and RunEnding, which say which pass the rows
+that follow belong to, and a GenerateReport after each pass for a preview.
 
 The link never leaves the Core process, which is why it may carry StepExecuted
 - the rich step record the HMI boundary must never see.
@@ -19,6 +21,8 @@ from dataclasses import dataclass
 
 from pypts.messages.common_messages import Heartbeat, ModuleError
 from pypts.messages.run_events import (
+    PassStarted,
+    RunEnding,
     RunFinished,
     RunMetadata,
     RunStarted,
@@ -33,7 +37,10 @@ from pypts.messages.run_events import (
 # RunFinished. Receiver: report.py generate_report().
 @dataclass
 class GenerateReport:
-    """Build the report for the run that just finished."""
+    """
+    Build the report of the current run: after RunFinished the final one; after
+    an engineering run's PassFinished a preview of the run so far.
+    """
 
 
 # NOT SENT YET - receiver: report.py export_report(). No trigger in CORE either;
@@ -77,6 +84,8 @@ class ReportExported:
 
 CoreToReport = (
     RunStarted
+    | PassStarted
+    | RunEnding
     | RunMetadata
     | SequenceStarted
     | StepExecuted

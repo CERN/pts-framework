@@ -28,6 +28,8 @@ from pypts.messages.core_report_communication import (
     StopReport,
 )
 from pypts.messages.run_events import (
+    PassStarted,
+    RunEnding,
     RunFinished,
     RunMetadata,
     RunStarted,
@@ -66,6 +68,7 @@ RUN_COLUMNS = (
 )
 
 STEP_COLUMNS = (
+    "pass",
     "sequence_name",
     "step_name",
     "step_id",
@@ -77,6 +80,10 @@ STEP_COLUMNS = (
     "started_at",
     "duration_s",
 )
+
+#: The `pass` of a row written by an engineering run's final teardown; every
+#: other row has its pass's number - "1" for an ordinary run.
+END_PASS = "end"
 
 #: The columns of a run that declares no metadata. Kept as a name because the
 #: tests and the HTML pass both read it.
@@ -101,6 +108,18 @@ def columns_for(metadata_names: tuple[str, ...]) -> tuple[str, ...]:
     for name in metadata_names:
         metadata_columns.append(metadata_column(name))
     return RUN_COLUMNS + tuple(metadata_columns) + STEP_COLUMNS
+
+
+def step_start_text(epoch_s: float) -> str:
+    """
+    When a step started, as the CSV and the HTML show it: the OS clock's
+    reading (`time.time()`), local time to the millisecond, no zone -
+    `2026-12-01 14:25:30.123`.
+    """
+    whole = int(epoch_s)
+    # Rounded, not cut: 0.123 is 122.99... in binary. Never 1000.
+    milliseconds = min(round((epoch_s - whole) * 1000), 999)
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(whole)) + f".{milliseconds:03d}"
 
 
 def rows_from_csv(csv_path: Path) -> list[dict[str, str]]:
@@ -144,6 +163,11 @@ class Report:
         run_info: the RunStarted of the current run.`
         run_result: the RunFinished verdict, or None while the run is going.
         current_sequence: the sequence name stamped on the rows being written.
+        current_pass: the `pass` stamped on them: "1" for an ordinary run, the
+              pass number of an engineering run (PassStarted), END_PASS for
+              its final teardown (RunEnding).
+        html_path: the HTML last written for this run - a preview, until the
+              final one replaces it.
         metadata: the run's metadata globals as they stand - what the recipe
               named in `report_metadata`, filled in as the run learns them.
         columns: this run's CSV header, the metadata names included.
@@ -172,6 +196,8 @@ class Report:
         self.run_info: RunStarted | None = None
         self.run_result: ResultType | None = None
         self.current_sequence = ""
+        self.current_pass = "1"
+        self.html_path: Path | None = None
         self.metadata: dict[str, str] = {}
         self.columns: tuple[str, ...] = CSV_COLUMNS
         self.run_started_at = ""
@@ -232,6 +258,10 @@ class Report:
                 self.start_run(message)
             case SequenceStarted(sequence_name=sequence_name):
                 self.current_sequence = sequence_name
+            case PassStarted(pass_number=pass_number):
+                self.current_pass = str(pass_number)
+            case RunEnding():
+                self.current_pass = END_PASS
             case RunMetadata(values=values):
                 self.record_metadata(values)
             case StepExecuted():
@@ -261,6 +291,8 @@ class Report:
         self.run_result = None
         self.rows = []
         self.current_sequence = ""
+        self.current_pass = "1"
+        self.html_path = None
         self.metadata = {}
         self.run_finished_at = ""
         started = time.localtime()
@@ -304,6 +336,7 @@ class Report:
         row = self.run_level_cells()
         row.update(
             {
+                "pass": self.current_pass,
                 "sequence_name": self.current_sequence,
                 "step_name": event.outcome.step_name,
                 "step_id": str(event.outcome.step_id),
@@ -312,9 +345,7 @@ class Report:
                 "inputs": json.dumps(event.inputs, default=str),
                 "outputs": json.dumps(event.outputs, default=str),
                 "error_info": event.outcome.error_info,
-                "started_at": time.strftime(
-                    "%Y-%m-%d %H:%M:%S", time.localtime(event.started_at)
-                ),
+                "started_at": step_start_text(event.started_at),
                 "duration_s": str(event.duration_s),
             }
         )
@@ -444,13 +475,24 @@ class Report:
         """
         Build the HTML report from the recorded rows, named like the CSV:
         board id and start time.
+
+        After RunFinished it is the final report. Before it - an engineering
+        run between passes - it is a preview of the run so far, shown as IN
+        PROGRESS, and the CSV stays open for the passes still to come. A
+        preview whose name no longer fits (the board id was learned since) is
+        removed, so the folder ends with one HTML.
         """
         if self.run_dir is None:
             log.warning("No report was generated: no test run has been recorded yet.")
             return
-        self.close_csv()
         html_path = self.run_dir / f"{self.file_stem()}.html"
         html_path.write_text(self.render_html(), encoding="utf-8")
+        if self.html_path is not None and self.html_path != html_path:
+            try:
+                self.html_path.unlink(missing_ok=True)
+            except OSError as error:
+                log.debug("The earlier preview %s was not removed: %s", self.html_path, error)
+        self.html_path = html_path
         log.info("Report generated: %s", html_path)
         log.debug("The report covers %d recorded step rows.", len(self.rows))
         self.core.send(ReportGenerated(report_path=str(html_path)))

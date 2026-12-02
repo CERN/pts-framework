@@ -16,12 +16,16 @@ from uuid import UUID
 
 from pypts.messages.common_messages import Heartbeat, ModuleError
 from pypts.messages.run_events import (
-    # PauseSequence, ResumeSequence and StopSequence are defined in run_events
-    # because they ride two links: a frontend sends them here and CORE relays
-    # the very same object to the Sequencer.
+    # PauseSequence, ResumeSequence, StopSequence and EndRun are defined in
+    # run_events because they ride two links: a frontend sends them here and
+    # CORE relays the very same object to the Sequencer.
+    EndRun,
+    PassFinished,
+    PassStarted,
     PauseSequence,
     RecipeLoaded,
     ResumeSequence,
+    RunEnding,
     RunFinished,
     RunMetadata,
     RunPaused,
@@ -67,14 +71,15 @@ class StartSequence:
     Run one named sequence of the loaded recipe.
 
     The two optional fields are the GUI's engineering mode; every other sender
-    leaves the defaults. `excluded_step_ids` are steps to record SKIP instead
-    of running. `write_report` False runs without a report and without a run
-    folder - the run is logged in the session log.
+    leaves the defaults. `excluded_step_ids` are steps not to run: they record
+    nothing at all. `keep_open` True asks for an engineering run: the first
+    such command opens it, every later one is another pass of it, and it stays
+    open until EndRun (see RunStarted).
     """
 
     sequence_name: str
     excluded_step_ids: tuple[UUID, ...] = ()
-    write_report: bool = True
+    keep_open: bool = False
 
 
 @dataclass
@@ -224,6 +229,7 @@ HmiToCore = (
     | StopSequence
     | PauseSequence
     | ResumeSequence
+    | EndRun
     | SetConfigParameter
     | RestoreDefaultConfig
     | ShutdownRequested
@@ -246,6 +252,9 @@ CoreToHmi = (
     | RecipeUnloaded
     | RunStarted
     | RunFinished
+    | PassStarted
+    | PassFinished
+    | RunEnding
     | RunPaused
     | RunResumed
     | RunMetadata

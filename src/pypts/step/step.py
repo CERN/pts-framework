@@ -74,10 +74,6 @@ MAX_LISTED_ITEMS = 8
 #: does not, so a step may declare one without producing anything for it.
 READS_A_VALUE = ("passfail", "equals", "range", "global")
 
-#: The reason a step left out by the GUI's engineering mode is recorded with.
-LEFT_OUT_REASON = "Not run: left out in engineering mode."
-
-
 def shorten(text: str, limit: int) -> str:
     """`text` cut to `limit` characters, the last three of them `...` when it was."""
     if len(text) <= limit:
@@ -710,9 +706,11 @@ class Step:
         - a `skip_reason` given up front records every step SKIP with it -
           a group marked `skip: true`, or one the run never reached,
         - a step whose id is in `runtime.excluded_step_ids` (the GUI's
-          engineering mode) is recorded SKIP with LEFT_OUT_REASON, is never
-          held before, and does **not** end the list: the next step runs.
-          Teardown lists honour it too - the engineer may leave out any row.
+          engineering mode) is passed over: no events, no result, no log
+          line, never held before - its row keeps whatever an earlier pass
+          of the run gave it. It does **not** end the list: the next step
+          runs. Teardown lists honour it too - the engineer may leave out any
+          row - and so do the lists a stop or a halt is skipping.
 
         `phase` is only the word the operator's log lines start with, so that a
         teardown step reads as "Teardown step 1/2 'power_off'" rather than as a
@@ -722,10 +720,12 @@ class Step:
         indent = "  " * runtime.depth
         total = len(steps)
         for position, step in enumerate(steps, start=1):
-            left_out = step.id in runtime.excluded_step_ids
+            if step.id in runtime.excluded_step_ids:
+                log.debug("Step '%s' is left out of this pass.", step.name)
+                continue
             if not skip_reason and not run_to_end and runtime.halt_reason:
                 skip_reason = runtime.halt_reason
-            if not skip_reason and not run_to_end and not step.contains_steps and not left_out:
+            if not skip_reason and not run_to_end and not step.contains_steps:
                 # Before the stop check, not after it: a Stop pressed while
                 # the run is held ends the hold, and must then be seen here.
                 runtime.hold_if_paused(step.name, position, total)
@@ -734,10 +734,8 @@ class Step:
                 log.debug("The stop flag is set; the remaining steps will be skipped.")
 
             # This step's own reason. `skip_reason` is the list's and sticks to
-            # every step after it; a step left out skips itself alone.
+            # every step after it.
             step_skip = skip_reason
-            if not step_skip and left_out:
-                step_skip = LEFT_OUT_REASON
 
             where = f"{indent}{phase} {position}/{total} '{step.name}'"
             # No "started" line for a step that is not going to run: it would
@@ -960,6 +958,42 @@ def run_sequence(
         log.info(
             "%sSequence '%s' finished: %s - %s, %.1f s.",
             indent,
+            sequence.name,
+            result.name,
+            describe_counts(count_verdicts(real_step_results(step_results))),
+            time.perf_counter() - began,
+        )
+        runtime.emit(SequenceFinished(sequence_name=sequence.name, result=result))
+    return result, step_results
+
+
+def run_teardown(runtime: Runtime, sequence: "Sequence") -> tuple[ResultType, list[StepResult]]:
+    """
+    Run only the teardown steps of a run's first sequence - the end of an engineering run.
+
+    An engineering run runs its main steps pass by pass and its teardown once,
+    when the run is closed; this is that once. Every teardown step runs,
+    whatever the passes left out, straight through like any teardown list:
+    no hold, no stop, no halt. Emits SequenceStarted/SequenceFinished, so the
+    rows carry the sequence's name.
+    """
+    with runtime.entering(sequence.name):
+        log.info(
+            "Sequence '%s' teardown started: %d steps.", sequence.name, len(sequence.teardown_steps)
+        )
+        began = time.perf_counter()
+        runtime.emit(SequenceStarted(sequence_name=sequence.name))
+        outer_in_teardown = runtime.in_teardown
+        runtime.in_teardown = True
+        try:
+            step_results = Step.run_steps(
+                runtime, sequence.teardown_steps, run_to_end=True, phase="Teardown step"
+            )
+        finally:
+            runtime.in_teardown = outer_in_teardown
+        result = StepResult.evaluate_multiple_step_results(step_results)
+        log.info(
+            "Sequence '%s' teardown finished: %s - %s, %.1f s.",
             sequence.name,
             result.name,
             describe_counts(count_verdicts(real_step_results(step_results))),

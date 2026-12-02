@@ -22,12 +22,16 @@ class RunState(Enum):
     PAUSED = "Paused"
     FINISHED = "Finished"
     STOPPED = "Stopped"
+    #: An engineering run between its passes: open, nothing running.
+    RUN_OPEN = "Run open"
+    #: An engineering run is closing: its teardown runs (RunEnding).
+    ENDING = "Ending run"
 
     @property
     def in_progress(self) -> bool:
-        """True between RunStarted and RunFinished: loading, restarting and
-        engineering mode are off the table while this holds."""
-        return self in (RunState.RUNNING, RunState.PAUSING, RunState.PAUSED)
+        """True while steps run - an ordinary run, a pass, an engineering run's
+        end: loading, restarting and engineering mode are off the table."""
+        return self in (RunState.RUNNING, RunState.PAUSING, RunState.PAUSED, RunState.ENDING)
 
     @property
     def paused(self) -> bool:

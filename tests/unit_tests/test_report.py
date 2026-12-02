@@ -791,3 +791,144 @@ def test_the_report_verdict_colours_are_the_guis():
         name = result_type.name.lower()
         assert f"--{name}: {chip.text.lower()};" in PAGE_CSS
         assert f"--{name}-bg: {chip.background.lower()};" in PAGE_CSS
+
+
+# --------------------------------------------------------------------------
+# An engineering run: passes, previews, replaced attempts
+# --------------------------------------------------------------------------
+
+
+def an_attempt(step_id, step_name, result):
+    """A StepExecuted for a given step id - the same step, run again in a later pass."""
+    return StepExecuted(
+        outcome=StepOutcome(step_id=step_id, step_name=step_name, result=result),
+        step_type="WaitStep",
+        inputs={},
+        outputs={},
+        started_at=1_760_000_000.5,
+        duration_s=0.5,
+    )
+
+
+def test_an_engineering_run_stamps_each_row_with_its_pass(tmp_path):
+    from pypts.messages.run_events import PassStarted, RunEnding
+
+    report = build_report(tmp_path)
+    measure = uuid.uuid4()
+    drive(
+        report,
+        RunStarted(recipe_name="Wait demo", recipe_description="", keep_open=True),
+        PassStarted(pass_number=1),
+        SequenceStarted(sequence_name="Main"),
+        an_attempt(measure, "Measure", ResultType.FAIL),
+        PassStarted(pass_number=2),
+        SequenceStarted(sequence_name="Main"),
+        an_attempt(measure, "Measure", ResultType.PASS),
+        RunEnding(),
+        SequenceStarted(sequence_name="Main"),
+        a_step_executed(step_name="Cleanup"),
+        RunFinished(result=ResultType.PASS),
+    )
+
+    assert [row["pass"] for row in csv_rows(report.run_dir)] == ["1", "2", "end"]
+
+
+def test_an_ordinary_run_is_pass_1_throughout(tmp_path):
+    report = build_report(tmp_path)
+    drive(report, A_RUN, a_step_executed(), RunFinished(result=ResultType.DONE))
+
+    assert [row["pass"] for row in csv_rows(report.run_dir)] == ["1"]
+
+
+def test_a_preview_keeps_the_csv_open_and_the_final_report_replaces_it(tmp_path):
+    from pypts.messages.run_events import PassStarted
+
+    report = build_report(tmp_path)
+    drive(
+        report,
+        RunStarted(recipe_name="Wait demo", recipe_description="", keep_open=True),
+        PassStarted(pass_number=1),
+        a_step_executed(step_name="One"),
+        GenerateReport(),
+    )
+    preview = the_one(report.run_dir, ".html").read_text(encoding="utf-8")
+    assert "IN PROGRESS" in preview
+    assert report.csv_writer is not None, "the CSV stays open for the passes to come"
+
+    drive(
+        report,
+        PassStarted(pass_number=2),
+        a_step_executed(step_name="Two"),
+        RunFinished(result=ResultType.DONE),
+        GenerateReport(),
+    )
+
+    final = the_one(report.run_dir, ".html").read_text(encoding="utf-8")
+    assert "IN PROGRESS" not in final
+    assert [row["step_name"] for row in csv_rows(report.run_dir)] == ["One", "Two"]
+
+
+def test_a_preview_named_before_the_board_id_was_known_is_replaced(tmp_path):
+    report = build_report(tmp_path)
+    drive(
+        report,
+        RunStarted(
+            recipe_name="Wait demo", recipe_description="", metadata_names=("serial_number",)
+        ),
+        a_step_executed(),
+        GenerateReport(),
+        RunMetadata(values=(("serial_number", "SN-7"),)),
+        RunFinished(result=ResultType.DONE),
+        GenerateReport(),
+    )
+
+    assert the_one(report.run_dir, ".html").name.startswith("SN_7_")
+
+
+def test_the_html_counts_each_step_once_with_its_latest_result_that_was_not_skip(tmp_path):
+    from pypts.messages.run_events import PassStarted
+
+    report = build_report(tmp_path)
+    measure = uuid.uuid4()
+    other = uuid.uuid4()
+    drive(
+        report,
+        RunStarted(recipe_name="Wait demo", recipe_description="", keep_open=True),
+        PassStarted(pass_number=1),
+        SequenceStarted(sequence_name="Main"),
+        an_attempt(measure, "Measure", ResultType.FAIL),
+        an_attempt(other, "Other", ResultType.PASS),
+        PassStarted(pass_number=2),
+        SequenceStarted(sequence_name="Main"),
+        an_attempt(measure, "Measure", ResultType.PASS),
+        an_attempt(other, "Other", ResultType.SKIP),
+        RunFinished(result=ResultType.PASS),
+        GenerateReport(),
+    )
+
+    html_text = the_one(report.run_dir, ".html").read_text(encoding="utf-8")
+    assert '<div class="metric-value">2</div>' in html_text
+    assert 'data-filter="PASS"><span class="chip-count">2</span>' in html_text
+    assert 'data-filter="FAIL"' not in html_text
+    assert html_text.count("Replaced by a later attempt:") == 2
+    assert "Main &middot; pass 1" in html_text
+    assert "Main &middot; pass 2" in html_text
+
+
+def test_a_step_start_is_local_time_to_the_millisecond_without_a_zone():
+    from pypts.report.report import step_start_text
+
+    expected_seconds = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(1_760_000_000))
+    assert step_start_text(1_760_000_000.123) == expected_seconds + ".123"
+    assert step_start_text(1_760_000_000.9999) == expected_seconds + ".999"
+
+
+def test_each_step_line_in_the_html_shows_when_the_step_started(tmp_path):
+    report = build_report(tmp_path)
+    drive(report, A_RUN, a_step_executed(), RunFinished(result=ResultType.DONE), GenerateReport())
+
+    started = csv_rows(report.run_dir)[0]["started_at"]
+    assert started.endswith(".500")
+    html_text = the_one(report.run_dir, ".html").read_text(encoding="utf-8")
+    assert f'<td class="col-started">{started}</td>' in html_text
+    assert '<th class="col-started">Started</th>' in html_text

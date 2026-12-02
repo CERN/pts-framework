@@ -30,6 +30,7 @@ import socket
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -49,6 +50,9 @@ from pypts.messages.core_sequencer_communication import (
     StopSequencer,
 )
 from pypts.messages.run_events import (
+    PassFinished,
+    PassStarted,
+    RunEnding,
     RunFinished,
     RunMetadata,
     RunPaused,
@@ -66,7 +70,7 @@ from pypts.messages.run_events import (
 from pypts.recipe.recipe import Recipe
 from pypts.recipe.recipe_parser import current_recipe_version
 from pypts.sequencer import sequencer as sequencer_module
-from pypts.sequencer.sequencer import Sequencer
+from pypts.sequencer.sequencer import OpenRun, Sequencer
 
 WAIT_RECIPE = Path(__file__).parent / "data" / "wait_recipe.yml"
 
@@ -126,6 +130,9 @@ def sequencer(tmp_path):
     instance.stop_requested = True
     if instance.sequence_thread is not None:
         instance.sequence_thread.join(timeout=REACHED_TIMEOUT_S)
+    # Nor an engineering run open: its devices' scope is the process's.
+    if instance.open_run is not None:
+        instance.close_run(instance.open_run, teardown=False)
 
 
 def wait_recipe():
@@ -1583,42 +1590,223 @@ def test_a_run_folder_that_cannot_be_made_does_not_stop_the_run(sequencer, tmp_p
 # --------------------------------------------------------------------------
 
 
-def test_a_retest_makes_no_run_folder_and_says_it_has_no_report(sequencer, tmp_path):
-    instance, outbox, inbox = sequencer
-    load_wait_recipe(instance, inbox)
+#: Two main steps and a teardown step: an engineering run's passes, then its end.
+ENGINEERING_RECIPE = f"""\
+name: Engineering
+version: {CURRENT_VERSION}
+description: Passes, then the end.
+main_sequence: Main
+---
+sequence_name: Main
+steps:
+  - steptype: Wait
+    step_name: One
+    wait_time: '0'
+  - steptype: Wait
+    step_name: Two
+    wait_time: '0'
+teardown_steps:
+  - steptype: Wait
+    step_name: Cleanup
+    wait_time: '0'
+"""
 
-    instance.execute_sequence("Main", (), False)
 
-    messages = drain(outbox)
-    started = next(m for m in messages if isinstance(m, RunStarted))
-    assert started.write_report is False
-    assert started.run_dir == ""
-    assert started.run_log_path == ""
-    assert not (tmp_path / "reports").exists()
-    assert [m for m in messages if isinstance(m, RunFinished)]
+def close_by_the_event_loop(instance):
+    """What the event loop does with a run that is to end: the close on the sequence thread."""
+    instance.do_periodic_tasks()
+    assert instance.sequence_thread is not None
+    instance.sequence_thread.join(REACHED_TIMEOUT_S)
+    assert instance.open_run is None
 
 
-def test_an_ordinary_run_says_it_has_a_report(sequencer):
+def last_run_finished(messages):
+    return [m for m in messages if isinstance(m, RunFinished)][-1]
+
+
+def test_an_ordinary_run_is_not_kept_open_and_has_no_passes(sequencer):
     instance, outbox, inbox = sequencer
     load_wait_recipe(instance, inbox)
 
     instance.execute_sequence("Main")
 
-    started = next(m for m in drain(outbox) if isinstance(m, RunStarted))
-    assert started.write_report is True
+    messages = drain(outbox)
+    started = next(m for m in messages if isinstance(m, RunStarted))
+    assert started.keep_open is False
+    assert started.run_dir != ""
+    assert not [m for m in messages if isinstance(m, PassStarted | PassFinished | RunEnding)]
+    assert instance.open_run is None
 
 
-def test_left_out_steps_are_skipped_and_counted_for_the_technician(sequencer, caplog):
+def test_an_engineering_pass_leaves_the_run_open(sequencer):
+    """Ticked teardown rows run in the pass; RunFinished waits for the end."""
+    instance, outbox, inbox = sequencer
+    load_wait_recipe(instance, inbox, ENGINEERING_RECIPE)
+
+    instance.execute_sequence("Main", (), True)
+
+    messages = drain(outbox)
+    started = next(m for m in messages if isinstance(m, RunStarted))
+    assert started.keep_open is True
+    assert [m for m in messages if isinstance(m, PassStarted)] == [PassStarted(pass_number=1)]
+    finished_pass = next(m for m in messages if isinstance(m, PassFinished))
+    assert finished_pass.pass_number == 1
+    assert finished_pass.result is ResultType.DONE
+    assert [o.step_name for o in finished_pass.outcomes] == ["One", "Two", "Cleanup"]
+    assert not [m for m in messages if isinstance(m, RunFinished)]
+    assert instance.open_run is not None
+
+
+def test_a_later_pass_is_the_same_run_and_the_end_runs_the_whole_teardown(sequencer):
+    instance, outbox, inbox = sequencer
+    recipe = load_wait_recipe(instance, inbox, ENGINEERING_RECIPE)
+    one, two = recipe.sequences["Main"].steps
+    cleanup = recipe.sequences["Main"].teardown_steps[0]
+
+    instance.execute_sequence("Main", (two.id, cleanup.id), True)
+    run_globals = instance.open_run.run_globals
+    instance.execute_sequence("Main", (one.id, cleanup.id), True)
+    assert instance.open_run.run_globals is run_globals
+    instance.end_run()
+    close_by_the_event_loop(instance)
+
+    messages = drain(outbox)
+    assert len([m for m in messages if isinstance(m, RunStarted)]) == 1
+    assert [m.pass_number for m in messages if isinstance(m, PassStarted)] == [1, 2]
+    ending = messages.index(RunEnding())
+    ran_at_the_end = [m.step_name for m in messages[ending:] if isinstance(m, StepStarted)]
+    assert ran_at_the_end == ["Cleanup"]
+    finished = last_run_finished(messages)
+    assert [o.step_name for o in finished.outcomes] == ["One", "Two", "Cleanup"]
+    assert finished.result is ResultType.DONE
+
+
+def test_a_stopped_pass_leaves_the_earlier_results_standing(sequencer):
+    """A SKIP - not run, the pass was stopped - never replaces a step's result."""
+    instance, outbox, inbox = sequencer
+    load_wait_recipe(instance, inbox, ENGINEERING_RECIPE)
+
+    instance.execute_sequence("Main", (), True)
+    instance.stop_requested = True
+    instance.execute_sequence("Main", (), True)
+    instance.end_run()
+    close_by_the_event_loop(instance)
+
+    messages = drain(outbox)
+    second_pass = [m for m in messages if isinstance(m, PassFinished)][1]
+    assert second_pass.result is ResultType.STOP
+    finished = last_run_finished(messages)
+    assert [(o.step_name, o.result) for o in finished.outcomes] == [
+        ("One", ResultType.DONE),
+        ("Two", ResultType.DONE),
+        ("Cleanup", ResultType.DONE),
+    ]
+
+
+def a_result(step_id, result):
+    """What OpenRun.record() reads off a StepResult: the step's id and the verdict."""
+    return SimpleNamespace(step=SimpleNamespace(id=step_id), result=result)
+
+
+def test_the_latest_result_counts_but_a_skip_never_replaces_one():
+    run = OpenRun(
+        recipe=None,
+        sequence=None,
+        sequence_name="Main",
+        keep_open=True,
+        run_dir="",
+        run_log_path="",
+        run_globals={},
+        reported_metadata={},
+        session=None,
+        emit=print,
+        began=0.0,
+    )
+    first, second = uuid4(), uuid4()
+    first_fails = a_result(first, ResultType.FAIL)
+    second_passes = a_result(second, ResultType.PASS)
+    run.pass_number = 1
+    run.record([first_fails, second_passes], ResultType.FAIL)
+    first_passes = a_result(first, ResultType.PASS)
+    run.pass_number = 2
+    run.record([first_passes, a_result(second, ResultType.SKIP)], ResultType.STOP)
+
+    assert run.final_results() == [first_passes, second_passes]
+    assert run.verdict() is ResultType.PASS
+
+
+def test_left_out_steps_record_nothing_and_are_counted_for_the_technician(sequencer, caplog):
     instance, outbox, inbox = sequencer
     recipe = load_wait_recipe(instance, inbox)
     second = recipe.sequences["Main"].steps[1]
 
     with caplog.at_level(logging.INFO):
-        instance.execute_sequence("Main", (second.id,), True)
+        instance.execute_sequence("Main", (second.id,), False)
 
     finished = [m.outcome for m in drain(outbox) if isinstance(m, StepFinished)]
-    assert [o.result for o in finished] == [ResultType.DONE, ResultType.SKIP]
+    assert [o.step_name for o in finished] == ["First wait"]
     assert "Engineering run: 1 of 2 steps left out." in caplog.text
+
+
+def test_another_command_is_refused_while_an_engineering_run_is_open(sequencer):
+    instance, outbox, inbox = sequencer
+    load_wait_recipe(instance, inbox, ENGINEERING_RECIPE)
+    instance.execute_sequence("Main", (), True)
+    drain(outbox)
+
+    instance.run_sequence("Main", (), False)
+
+    problems = [m for m in drain(outbox) if isinstance(m, ModuleError)]
+    assert problems
+    assert "engineering run is open" in problems[0].message
+    assert instance.sequence_thread is None
+
+
+def test_a_halt_in_an_engineering_pass_ends_the_run(sequencer):
+    instance, outbox, inbox = sequencer
+    load_wait_recipe(instance, inbox, HALTING_RECIPE)
+
+    instance.execute_sequence("Main", (), True)
+
+    assert instance.end_run_requested is True
+    close_by_the_event_loop(instance)
+    messages = drain(outbox)
+    assert RunEnding() in messages
+    assert last_run_finished(messages).result is ResultType.ERROR
+
+
+def test_forgetting_the_recipe_ends_the_open_run_first(sequencer):
+    instance, outbox, inbox = sequencer
+    load_wait_recipe(instance, inbox, ENGINEERING_RECIPE)
+    instance.execute_sequence("Main", (), True)
+
+    instance.forget_recipe()
+    assert instance.recipe is not None
+    close_by_the_event_loop(instance)
+    instance.do_periodic_tasks()
+
+    assert instance.recipe is None
+    assert [m for m in drain(outbox) if isinstance(m, RunFinished)]
+
+
+def test_closing_the_application_ends_the_open_run_before_the_goodbye(sequencer):
+    instance, outbox, inbox = sequencer
+    load_wait_recipe(instance, inbox, ENGINEERING_RECIPE)
+    instance.execute_sequence("Main", (), True)
+    drain(outbox)
+
+    instance.stop()
+    assert instance.running is True
+    close_by_the_event_loop(instance)
+    instance.do_periodic_tasks()
+
+    ends = [
+        type(m)
+        for m in drain(outbox)
+        if isinstance(m, RunEnding | RunFinished | SequencerStopped)
+    ]
+    assert ends == [RunEnding, RunFinished, SequencerStopped]
+    assert instance.running is False
 
 
 def test_run_sequence_hands_the_run_options_to_the_sequence_thread(sequencer):
@@ -1626,8 +1814,8 @@ def test_run_sequence_hands_the_run_options_to_the_sequence_thread(sequencer):
     seen = []
     done = threading.Event()
 
-    def records(sequence_name, excluded_step_ids, write_report):
-        seen.append((sequence_name, excluded_step_ids, write_report))
+    def records(sequence_name, excluded_step_ids, keep_open):
+        seen.append((sequence_name, excluded_step_ids, keep_open))
         done.set()
 
     instance.execute_sequence = records
@@ -1637,12 +1825,12 @@ def test_run_sequence_hands_the_run_options_to_the_sequence_thread(sequencer):
             recipe=wait_recipe(),
             sequence_name="Main",
             excluded_step_ids=(step_id,),
-            write_report=False,
+            keep_open=True,
         )
     )
 
     assert done.wait(REACHED_TIMEOUT_S)
-    assert seen == [("Main", (step_id,), False)]
+    assert seen == [("Main", (step_id,), True)]
 
 
 # --- the stream session: one per run ---------------------------------------------------
@@ -1716,10 +1904,15 @@ def stream_state(tmp_path, monkeypatch):
     sys.modules.pop("stream_state", None)
 
 
-def run_stream_recipe(sequencer, tmp_path, steps_yaml, write_report=True):
+def run_stream_recipe(sequencer, tmp_path, steps_yaml, no_folder=False):
+    """An ordinary run of the stream recipe; `no_folder` makes its run folder fail."""
     instance, outbox, _ = sequencer
     instance.recipe = write_stream_recipe(tmp_path, steps_yaml)
-    instance.execute_sequence("Main", (), write_report)
+    if no_folder:
+        not_a_folder = tmp_path / "not_a_folder"
+        not_a_folder.write_text("", encoding="utf-8")
+        instance.reports_dir = lambda: str(not_a_folder)
+    instance.execute_sequence("Main")
     return drain(outbox)
 
 
@@ -1769,15 +1962,16 @@ def test_typo_graph_logs_warning(sequencer, tmp_path, stream_state, caplog):
 
 def test_no_folder_run_registers_without_error(sequencer, tmp_path, stream_state, caplog):
     with caplog.at_level(logging.WARNING):
-        messages = run_stream_recipe(sequencer, tmp_path, PUSH_THREE_STEP, write_report=False)
+        messages = run_stream_recipe(sequencer, tmp_path, PUSH_THREE_STEP, no_folder=True)
 
     finished = [m for m in messages if isinstance(m, StepFinished)]
     assert [m.outcome.result for m in finished] == [ResultType.DONE]
     assert not (tmp_path / "reports").exists()
     assert not (tmp_path / "streams").exists()
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert "no run folder" in warnings[0]
+    stream_warnings = [w for w in warnings if "Stream" in w]
+    assert len(stream_warnings) == 1
+    assert "no run folder" in stream_warnings[0]
 
 
 SKIPPED_TYPO_STEP = """  - steptype: PythonModule
@@ -1807,7 +2001,7 @@ def test_skipped_graph_step_logs_no_typo_warning(sequencer, tmp_path, stream_sta
 
 def test_no_folder_run_does_not_judge_graph_names(sequencer, tmp_path, stream_state, caplog):
     with caplog.at_level(logging.WARNING):
-        run_stream_recipe(sequencer, tmp_path, UNREGISTERED_GRAPH_STEP, write_report=False)
+        run_stream_recipe(sequencer, tmp_path, UNREGISTERED_GRAPH_STEP, no_folder=True)
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert not [w for w in warnings if "shows graph" in w]

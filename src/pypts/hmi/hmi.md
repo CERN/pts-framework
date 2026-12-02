@@ -76,8 +76,9 @@ PySide6 application. Full context in `hmi/gui/gui.md`. Key points:
 ## Key messages (HMI → CORE)
 
 `LoadRecipe`, `UnloadRecipe` (sent by `unload_recipe()`; GUI only), `StartSequence` (sent by
-`start_sequence(sequence_name, excluded_step_ids=(), write_report=True)`; only the GUI's
-engineering mode passes the last two),
+`start_sequence(sequence_name, excluded_step_ids=(), keep_open=False)`; only the GUI's
+engineering mode passes the last two), `EndRun` (sent by `end_run()`; GUI only - closes the
+open engineering run),
 `StopSequence`, `PauseSequence` / `ResumeSequence` (GUI only),
 `ShutdownRequested`, `UserPromptResponse`, `UserTextResponse`,
 `UserPathResponse` (sent by `answer_user_path()`), `HmiStopped`, `SetConfigParameter` (sent by `set_config_parameter()`; only the GUI's
@@ -88,8 +89,11 @@ Settings dialog calls it — the CLI has no command for it), `RestoreDefaultConf
 
 `RecipeLoaded`, `RecipeUnloaded` (hook `show_recipe_unloaded()`; the default logs at DEBUG),
 `RunStarted` (hook `show_run_started(event)`, passed the whole message — the GUI's Summary
-tab needs its version, its folder and `write_report`; also hook `follow_run_log(path)` when
-it names a run log; the defaults log at DEBUG), `RunPaused` / `RunResumed` (hooks `show_run_paused()` /
+tab needs its version, its folder and `keep_open`; also hook `follow_run_log(path)` when
+it names a run log; the defaults log at DEBUG), `PassStarted` / `PassFinished` / `RunEnding`
+(an engineering run's passes and its end - hooks `show_pass_started(event)`,
+`show_pass_finished(event)`, `show_run_ending()`; the defaults log at DEBUG, and only the
+GUI ever opens such a run), `RunPaused` / `RunResumed` (hooks `show_run_paused()` /
 `show_run_resumed()`; the defaults log at DEBUG), `SequenceStarted`, `StepStarted`, `StepFinished`,
 `SequenceFinished`, `RunFinished` (also hook `run_log_finished()`; the default does
 nothing), `ReportReady`, `UserPromptRequest`, `UserTextRequest`,

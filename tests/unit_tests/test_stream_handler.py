@@ -189,3 +189,29 @@ def test_has_stream_compares_file_safe_names(tmp_path: Path) -> None:
         session.register("ch 1")
         assert session.has_stream("ch_1") is True
         assert session.has_stream("ch 2") is False
+
+
+def test_a_later_pass_starts_a_stream_afresh_once_then_appends(tmp_path: Path) -> None:
+    """An engineering run's retest keeps only its own samples (begin_pass())."""
+    with StreamSession(tmp_path) as session:
+        first_pass = session.register("sine")
+        first_pass.push(1, 2)
+        session.begin_pass()
+        second_pass = session.register("sine")
+        second_pass.push(3, 4)
+        again = session.register("sine")
+        again.push(5, 6)
+        first_pass.push(9, 9)
+    assert first_pass.closed
+    assert second_pass.path is not None
+    rows = read_rows(second_pass.path)
+    assert rows == [["x", "y"], ["3", "4"], ["5", "6"]]
+
+
+def test_a_later_pass_leaves_a_stream_it_does_not_record_alone(tmp_path: Path) -> None:
+    with StreamSession(tmp_path) as session:
+        session.register("sine").push(1, 2)
+        session.begin_pass()
+        session.register("cosine").push(3, 4)
+    rows = read_rows(stream_csv_path(tmp_path, "sine"))
+    assert rows == [["x", "y"], ["1", "2"]]

@@ -262,26 +262,34 @@ def test_the_shutdown_handshake_ends_the_engine_cleanly(engine):
     assert all(not core.modules[name].running for name in (HMI, SEQUENCER, REPORT))
 
 
-def test_an_engineering_run_writes_no_folder_and_no_csv(engine):
+def test_an_engineering_run_stays_open_across_passes_and_reports_once_ended(engine):
     """
-    write_report=False, through the real engine: the run finishes on the HMI
-    link with an empty run_dir, no ReportReady follows, and nothing at all
-    appears under the reports folder.
+    keep_open=True, through the real engine: each pass ends with PassFinished
+    and a preview report, both passes write into one folder, and EndRun closes
+    the run with RunFinished and the final report.
     """
+    from pypts.messages.run_events import EndRun, PassFinished
+
     core = engine.core
     load_recipe(core, WAIT_RECIPE)
 
-    core.from_hmi.send(StartSequence(sequence_name="Main", write_report=False))
-    events = wait_for(core, RunFinished)
+    core.from_hmi.send(StartSequence(sequence_name="Main", keep_open=True))
+    first = wait_for(core, PassFinished)
+    started = next(m for m in first if isinstance(m, RunStarted))
+    assert started.keep_open is True
+    assert started.run_dir != ""
+    assert not any(isinstance(m, RunFinished) for m in first)
 
-    started = next(m for m in events if isinstance(m, RunStarted))
-    assert started.run_dir == ""
-    assert started.write_report is False
-    # A wrongly-routed report would only announce itself after RunFinished, so
-    # give it a moment to not arrive before asserting it did not.
-    time.sleep(0.5)
-    late = list(core.to_hmi.receive())
-    assert not any(isinstance(m, ReportReady) for m in events + late)
-    # The folder is only made for a run that writes a report, so the parent
-    # does not even exist yet.
-    assert not engine.reports_dir.exists()
+    core.from_hmi.send(StartSequence(sequence_name="Main", keep_open=True))
+    second = wait_for(core, PassFinished)
+    assert not any(isinstance(m, RunStarted) for m in second)
+
+    core.from_hmi.send(EndRun())
+    ended = wait_for(core, RunFinished)
+    finished = next(m for m in ended if isinstance(m, RunFinished))
+    assert [o.step_name for o in finished.outcomes] == ["First wait", "Second wait"]
+    report = wait_for(core, ReportReady)
+    ready = [m for m in first + second + ended + report if isinstance(m, ReportReady)]
+    run_dirs = {str(Path(m.report_dir)) for m in ready}
+    assert run_dirs == {str(Path(started.run_dir))}
+    assert len(list(engine.reports_dir.iterdir())) == 1

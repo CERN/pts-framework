@@ -36,6 +36,9 @@ class StreamSession:
         self._all: list[Stream] = []
         self._closed = False
         self._warned_no_folder = False
+        #: The names registered in the current pass. A name registered in an
+        #: earlier pass of the run but not yet in this one starts its file afresh.
+        self._names_this_pass: set[str] = set()
 
     @property
     def records_streams(self) -> bool:
@@ -46,12 +49,28 @@ class StreamSession:
         with self._lock:
             return any(stream_csv_path("", known).name == safe for known in self._by_name)
 
-    def register(self, name: str, unit: str | None = None) -> Stream:
+    def begin_pass(self) -> None:
         """
-        Open the stream `name`. Registering a name again opens a new Stream on
-        the same file, which appends.
+        A new pass of an engineering run begins (the Sequencer calls it).
+
+        From now on, the first registration of a name that an earlier pass
+        recorded empties its file: a retest keeps only its own samples.
+        Registering it again within the same pass appends, as always.
         """
         with self._lock:
+            self._names_this_pass = set()
+
+    def register(self, name: str, unit: str | None = None) -> Stream:
+        """
+        Open the stream `name`. Registering a name again in the same pass
+        opens a new Stream on the same file, which appends; the first
+        registration in a later pass (begin_pass()) empties the file first,
+        and closes the earlier pass's Streams of that name.
+        """
+        earlier: list[Stream] = []
+        with self._lock:
+            fresh = name in self._by_name and name not in self._names_this_pass
+            self._names_this_pass.add(name)
             if self._closed:
                 logger.debug("Stream '%s' registered after the session closed; not recorded.", name)
                 stream = Stream(name, None, unit)
@@ -61,7 +80,16 @@ class StreamSession:
                     self._warned_no_folder = True
                     logger.warning("Stream '%s' is not recorded: this run has no run folder.", name)
             else:
-                stream = Stream(name, stream_csv_path(self._folder, name), unit)
+                if fresh:
+                    for known in self._all:
+                        if known.name == name:
+                            earlier.append(known)
+                    # Closed before the file is emptied, so no late sample of
+                    # the earlier pass lands in this pass's file.
+                    for known in earlier:
+                        known.close()
+                    logger.debug("Stream '%s' starts afresh in this pass.", name)
+                stream = Stream(name, stream_csv_path(self._folder, name), unit, fresh=fresh)
             self._by_name[name] = stream
             self._all.append(stream)
             return stream

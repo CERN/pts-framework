@@ -83,10 +83,15 @@ from pypts.messages.core_sequencer_communication import (
     StopSequence,
     StopSequencer,
 )
+from pypts.messages.logger_core_communication import LoggerToCore
 from pypts.messages.run_events import (
+    EndRun,
+    PassFinished,
+    PassStarted,
     PauseSequence,
     RecipeLoaded,
     ResumeSequence,
+    RunEnding,
     RunFinished,
     RunMetadata,
     RunPaused,
@@ -106,7 +111,6 @@ from pypts.messages.run_events import (
     UserTextRequest,
     UserTextResponse,
 )
-from pypts.messages.logger_core_communication import LoggerToCore
 from pypts.messages.to_logger_communication import (
     EndRunLog,
     LoggerControl,
@@ -192,9 +196,14 @@ EXAMPLES = {
         recipe_version="1.2",
         pypts_version="0.2.2",
         metadata_names=("serial_number",),
-        write_report=False,
+        keep_open=True,
     ),
     RunFinished: RunFinished(result=ResultType.PASS, outcomes=(AN_OUTCOME,)),
+    PassStarted: PassStarted(pass_number=2),
+    PassFinished: PassFinished(
+        pass_number=2, result=ResultType.FAIL, outcomes=(AN_OUTCOME,)
+    ),
+    RunEnding: RunEnding(),
     RunPaused: RunPaused(step_name="Measure voltage", position=4, total=10),
     RunResumed: RunResumed(),
     RunMetadata: RunMetadata(values=(("serial_number", "SN-0042"),)),
@@ -235,7 +244,7 @@ EXAMPLES = {
     UnloadRecipe: UnloadRecipe(),
     RecipeUnloaded: RecipeUnloaded(),
     StartSequence: StartSequence(
-        sequence_name="Main", excluded_step_ids=(STEP_ID,), write_report=False
+        sequence_name="Main", excluded_step_ids=(STEP_ID,), keep_open=True
     ),
     SetConfigParameter: SetConfigParameter(key="report.theme", value="dark"),
     RestoreDefaultConfig: RestoreDefaultConfig(),
@@ -258,8 +267,9 @@ EXAMPLES = {
     ),
     # core_sequencer_communication
     RunSequence: RunSequence(
-        recipe=A_RECIPE, sequence_name="Main", excluded_step_ids=(STEP_ID,), write_report=False
+        recipe=A_RECIPE, sequence_name="Main", excluded_step_ids=(STEP_ID,), keep_open=True
     ),
+    EndRun: EndRun(),
     ForgetRecipe: ForgetRecipe(),
     StopSequence: StopSequence(),
     PauseSequence: PauseSequence(),

@@ -84,11 +84,20 @@ START_LABEL = "Start"
 RESUME_LABEL = "Resume"
 PAUSE_LABEL = "Pause"
 STOP_LABEL = "Stop"
+END_RUN_LABEL = "End run"
 REPORT_LABEL = "Report"
 REPORT_FOLDER_LABEL = "Folder"
 
 #: In the bar's right corner while engineering mode is on.
 ENGINEERING_BANNER_TEXT = "With great engineering mode comes great responsibility"
+
+#: End run: a square inside a circle - the run as a whole stops here.
+_END_RUN_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"'
+    ' fill="none" stroke="{color}" stroke-width="1.5">'
+    '<circle cx="8" cy="8" r="6.25"/>'
+    '<rect x="5.5" y="5.5" width="5" height="5" rx="0.5" fill="{color}"/></svg>'
+)
 
 _PAUSE_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"'
@@ -134,9 +143,10 @@ def _labelled_button(label: str) -> QToolButton:
 
 class TopBarContent(QToolBar):
     """
-    Open / Close / Recipe / Start / Pause / Stop / Report, each icon labelled.
-    A native QToolBar. There is no sequence chooser: Start runs the sequence
-    the GUI shows - the recipe's main one.
+    Open / Close / Recipe / Start / Pause / Stop / End run / Report, each icon
+    labelled. A native QToolBar. There is no sequence chooser: Start runs the
+    sequence the GUI shows - the recipe's main one. End run is there only in
+    engineering mode.
     """
 
     def __init__(
@@ -149,6 +159,7 @@ class TopBarContent(QToolBar):
         on_open_report_folder: Callable[[], None] = lambda: None,
         on_preview: Callable[[], None] = lambda: None,
         on_unload: Callable[[], None] = lambda: None,
+        on_end_run: Callable[[], None] = lambda: None,
     ) -> None:
         super().__init__()
         self.setMovable(False)
@@ -163,7 +174,11 @@ class TopBarContent(QToolBar):
         self._on_open_report_folder = on_open_report_folder
         self._on_preview = on_preview
         self._on_unload = on_unload
+        self._on_end_run = on_end_run
         self._dark = False
+        #: Whether an engineering run is open - from its RunStarted to its
+        #: RunFinished. End run is enabled while it is and no pass is running.
+        self._run_open = False
         self._running = False
         #: Whether CORE holds a recipe: from RecipeLoaded to RecipeUnloaded.
         self._recipe_loaded = False
@@ -195,6 +210,11 @@ class TopBarContent(QToolBar):
         self.stop_button = _labelled_button(STOP_LABEL)
         self.stop_button.clicked.connect(self._on_stop)
 
+        # Close the open engineering run: its teardown, its devices, its
+        # report. Shown only in engineering mode; enabled between passes.
+        self.end_run_button = _labelled_button(END_RUN_LABEL)
+        self.end_run_button.clicked.connect(lambda _checked=False: self._on_end_run())
+
         # Beside Stop: the report of the run just ended is what is wanted next.
         self.report_button = _labelled_button(REPORT_LABEL)
         self.report_button.clicked.connect(self._on_open_report)
@@ -215,13 +235,11 @@ class TopBarContent(QToolBar):
         # no space in the bar.
         self.metadata_label = QLabel("")
         self.metadata_label.setObjectName("runMetadataLabel")
-        self.metadata_label.setVisible(False)
 
         # The right corner while engineering mode is on: a run may leave steps
         # out, and the operator should not be able to miss it.
         self.engineering_label = QLabel(ENGINEERING_BANNER_TEXT)
         self.engineering_label.setObjectName("engineeringBanner")
-        self.engineering_label.setVisible(False)
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -232,17 +250,26 @@ class TopBarContent(QToolBar):
         self.addWidget(self.start_button)
         self.addWidget(self.pause_button)
         self.addWidget(self.stop_button)
+        # addWidget() returns the action that shows it: a widget in a
+        # QToolBar is hidden through its action, not through the widget.
+        self.end_run_action = self.addWidget(self.end_run_button)
+        self.end_run_action.setVisible(False)
         self.addWidget(self.report_button)
         self.addWidget(self.report_folder_button)
         self.addWidget(spacer)
-        self.addWidget(self.metadata_label)
-        self.addWidget(self.engineering_label)
+        # Shown and hidden through their actions, like End run: a widget hidden
+        # before it is added is never laid out by the toolbar.
+        self.metadata_action = self.addWidget(self.metadata_label)
+        self.metadata_action.setVisible(False)
+        self.engineering_banner_action = self.addWidget(self.engineering_label)
+        self.engineering_banner_action.setVisible(False)
 
         self.unload_button.setEnabled(False)
         self.preview_button.setEnabled(False)
         self.start_button.setEnabled(False)
         self.pause_button.setEnabled(False)
         self.stop_button.setEnabled(False)
+        self.end_run_button.setEnabled(False)
 
         self._refresh_controls()
 
@@ -251,8 +278,18 @@ class TopBarContent(QToolBar):
         self._refresh_controls()
 
     def set_engineering_mode(self, on: bool) -> None:
-        """Show ENGINEERING_BANNER_TEXT in the right corner, or hide it."""
-        self.engineering_label.setVisible(on)
+        """Show ENGINEERING_BANNER_TEXT in the right corner and End run, or hide them."""
+        self.engineering_banner_action.setVisible(on)
+        self.end_run_action.setVisible(on)
+
+    def set_run_open(self, run_open: bool) -> None:
+        """An engineering run is open, or no longer: End run follows, between passes."""
+        self._run_open = run_open
+        self._refresh_end_run()
+
+    def _refresh_end_run(self) -> None:
+        self.end_run_button.setEnabled(self._run_open and not self._running)
+        self._refresh_controls()
 
     def _refresh_controls(self) -> None:
         """Icons and descriptions both depend on the state, so they move together."""
@@ -272,6 +309,7 @@ class TopBarContent(QToolBar):
         can_start = self.start_button.isEnabled()
         can_pause = self.pause_button.isEnabled()
         can_stop = self.stop_button.isEnabled()
+        can_end_run = self.end_run_button.isEnabled()
         self.start_button.setIcon(
             svg_icon(_PLAY_SVG.format(color=palette.icon_start if can_start else disabled))
         )
@@ -280,6 +318,9 @@ class TopBarContent(QToolBar):
         )
         self.stop_button.setIcon(
             svg_icon(_STOP_SVG.format(color=palette.icon_stop if can_stop else disabled))
+        )
+        self.end_run_button.setIcon(
+            svg_icon(_END_RUN_SVG.format(color=palette.icon_stop if can_end_run else disabled))
         )
         report_color = icon_color if self.report_button.isEnabled() else disabled
         self.report_button.setIcon(svg_icon(_REPORT_SVG.format(color=report_color)))
@@ -345,6 +386,16 @@ class TopBarContent(QToolBar):
             if self.stop_button.isEnabled()
             else "Nothing is running.",
         )
+        if self.end_run_button.isEnabled():
+            end_run_detail = (
+                "Close the open engineering run: its teardown steps run, the devices "
+                "close and the final report is written."
+            )
+        elif self._run_open:
+            end_run_detail = "Not while steps are running - the run can end once they have."
+        else:
+            end_run_detail = "No engineering run is open."
+        describe(self.end_run_button, "End run", end_run_detail)
         describe(
             self.report_button,
             "Open report",
@@ -433,13 +484,13 @@ class TopBarContent(QToolBar):
         self._metadata.update(dict(values))
         shown = " | ".join(f"{name}: {value}" for name, value in self._metadata.items())
         self.metadata_label.setText(shown)
-        self.metadata_label.setVisible(bool(shown))
+        self.metadata_action.setVisible(bool(shown))
 
     def clear_run_metadata(self) -> None:
         """A new recipe describes a different unit, so the old one stops showing."""
         self._metadata = {}
         self.metadata_label.setText("")
-        self.metadata_label.setVisible(False)
+        self.metadata_action.setVisible(False)
 
     def show_recipe_loaded(self, event: RecipeLoaded) -> None:
         """A recipe is in: allow starting and unloading."""
@@ -459,17 +510,31 @@ class TopBarContent(QToolBar):
         self.start_button.setEnabled(False)
         self.pause_button.setEnabled(True)
         self.stop_button.setEnabled(True)
-        self._refresh_controls()
+        self._refresh_end_run()
 
     def show_run_finished(self) -> None:
-        """The run answered - however it went, the operator has the controls back."""
+        """
+        The run - or a pass of an engineering run - answered: however it went,
+        the operator has the controls back. Between passes Open and Close end
+        the run first (the GUI sees to that).
+        """
         self._running = False
         self.open_button.setEnabled(True)
         self.unload_button.setEnabled(self._recipe_loaded)
         self.start_button.setEnabled(True)
         self.pause_button.setEnabled(False)
         self.stop_button.setEnabled(False)
-        self._refresh_controls()
+        self._refresh_end_run()
+
+    def show_run_ending(self) -> None:
+        """An engineering run is closing: its teardown runs straight through, nothing to press."""
+        self._running = True
+        self.open_button.setEnabled(False)
+        self.unload_button.setEnabled(False)
+        self.start_button.setEnabled(False)
+        self.pause_button.setEnabled(False)
+        self.stop_button.setEnabled(False)
+        self._refresh_end_run()
 
     def show_recipe_unloaded(self) -> None:
         """No recipe any more: the controls go back to how the window opened."""

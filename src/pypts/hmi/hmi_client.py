@@ -42,9 +42,13 @@ from pypts.messages.core_hmi_communication import (
     UnloadRecipe,
 )
 from pypts.messages.run_events import (
+    EndRun,
+    PassFinished,
+    PassStarted,
     PauseSequence,
     RecipeLoaded,
     ResumeSequence,
+    RunEnding,
     RunFinished,
     RunMetadata,
     RunPaused,
@@ -176,6 +180,14 @@ class HmiClient:
             case RunFinished(result=result, outcomes=outcomes):
                 self.show_run_finished(result, outcomes)
                 self.run_log_finished()
+            # An engineering run's passes, and its end. Only the GUI asks for
+            # one, but every frontend is on the link, so every frontend has a hook.
+            case PassStarted():
+                self.show_pass_started(message)
+            case PassFinished():
+                self.show_pass_finished(message)
+            case RunEnding():
+                self.show_run_ending()
             case RunMetadata(values=values):
                 self.show_run_metadata(values)
             # The operator's hold, confirmed. Only the GUI asks for one, but
@@ -220,16 +232,25 @@ class HmiClient:
         self,
         sequence_name: str,
         excluded_step_ids: tuple[UUID, ...] = (),
-        write_report: bool = True,
+        keep_open: bool = False,
     ) -> None:
         """
         Ask CORE to run one sequence of the loaded recipe.
 
-        The two optional arguments are the GUI's engineering mode: steps to
-        record SKIP instead of running, and False for a retest that writes no
-        report and makes no run folder. Every other caller leaves the defaults.
+        The two optional arguments are the GUI's engineering mode: steps not
+        to run (they record nothing), and True for an engineering run - the
+        first such call opens it, every later one is another pass of it, and
+        it stays open until end_run(). Every other caller leaves the defaults.
         """
-        self.core.send(StartSequence(sequence_name, excluded_step_ids, write_report))
+        self.core.send(StartSequence(sequence_name, excluded_step_ids, keep_open))
+
+    def end_run(self) -> None:
+        """
+        Ask CORE to close the open engineering run: its teardown, its devices,
+        its final report. The confirmation is RunEnding, at show_run_ending(),
+        then RunFinished. GUI only.
+        """
+        self.core.send(EndRun())
 
     def stop_sequence(self) -> None:
         """
@@ -386,8 +407,25 @@ class HmiClient:
 
     def show_run_started(self, event: RunStarted) -> None:
         """The run has begun. Passed whole: a frontend that sums the run up needs
-        its version, its folder and whether a report is written."""
+        its version, its folder and whether it is an engineering run."""
         log.debug("RunStarted received for recipe '%s'.", event.recipe_name)
+
+    def show_pass_started(self, event: PassStarted) -> None:
+        """A pass of the open engineering run has begun."""
+        log.debug("PassStarted received: pass %d.", event.pass_number)
+
+    def show_pass_finished(self, event: PassFinished) -> None:
+        """A pass of the open engineering run has ended; the run stays open."""
+        log.debug(
+            "PassFinished received: pass %d, %s over %d steps.",
+            event.pass_number,
+            event.result.name,
+            len(event.outcomes),
+        )
+
+    def show_run_ending(self) -> None:
+        """The open engineering run is closing: its teardown runs, then RunFinished."""
+        log.debug("RunEnding received.")
 
     def show_run_finished(self, result: ResultType, outcomes: tuple[StepOutcome, ...]) -> None:
         log.debug("RunFinished received: %s over %d steps.", result.name, len(outcomes))

@@ -6,7 +6,7 @@ page is about the run as a whole, in four cards:
 
   - Result: the run's verdict on its chip, the recipe and its version, the
     sequence, when it started and how long it took, the pypts version - and,
-    for an engineering retest, that it wrote no report
+    for an engineering run, that each step counts with its latest result
   - Metrics: the verdict counts, the pass rate, the slowest steps
   - Failures: every FAIL and ERROR step with its reason; a click on one shows
     it on the Run tab, in the step card (`failure_clicked`)
@@ -44,7 +44,9 @@ NO_RUN_TEXT = "No run yet."
 NO_RECIPE_TEXT = "Open a recipe and start a run: its summary appears here."
 NO_FAILURES_TEXT = "No failures."
 NO_TIMES_TEXT = "No step has finished yet."
-NO_REPORT_TEXT = "Engineering retest: no report and no run folder were written."
+ENGINEERING_RUN_TEXT = (
+    "Engineering run: each step counts with its latest result that was not SKIP."
+)
 REPORT_PENDING_TEXT = "The report is written when the run ends."
 
 #: The run's files, in the order they are listed.
@@ -152,12 +154,12 @@ class SummaryPanel(QWidget):
         self.details_label = QLabel()
         self.details_label.setWordWrap(True)
         self.details_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.no_report_label = QLabel(NO_REPORT_TEXT)
-        self.no_report_label.setWordWrap(True)
+        self.engineering_run_label = QLabel(ENGINEERING_RUN_TEXT)
+        self.engineering_run_label.setWordWrap(True)
         self.result_card.column.addWidget(self.verdict_label, alignment=Qt.AlignmentFlag.AlignLeft)
         self.result_card.column.addWidget(self.title_label)
         self.result_card.column.addWidget(self.details_label)
-        self.result_card.column.addWidget(self.no_report_label)
+        self.result_card.column.addWidget(self.engineering_run_label)
 
         # --- Metrics
         self.metrics_card = _Card("METRICS")
@@ -267,7 +269,9 @@ class SummaryPanel(QWidget):
             label.setStyleSheet(f"font-size:12px; color:{palette.text};")
         for label in (self.slowest_heading_label, self.report_pending_label):
             label.setStyleSheet(f"font-size:11px; color:{palette.text_muted};")
-        self.no_report_label.setStyleSheet(f"font-size:12px; color:{palette.text_muted};")
+        self.engineering_run_label.setStyleSheet(
+            f"font-size:12px; color:{palette.text_muted};"
+        )
         for row in self.files.values():
             row.name_label.setStyleSheet(f"font-size:12px; color:{palette.text_muted};")
             row.path_label.setStyleSheet(f"font-size:12px; color:{palette.text};")
@@ -344,7 +348,7 @@ class SummaryPanel(QWidget):
         if record.pypts_version:
             lines.append(f"pypts {record.pypts_version}")
         self.details_label.setText("\n".join(lines))
-        self.no_report_label.setVisible(not record.write_report)
+        self.engineering_run_label.setVisible(record.keep_open)
 
     def _draw_metrics(self, record: RunRecord) -> None:
         counts = record.counts()
@@ -411,11 +415,8 @@ class SummaryPanel(QWidget):
         self.files[FILE_CSV].set_path(record.csv_path())
         self.files[FILE_RUN_LOG].set_path(record.run_log_path)
         self.files[FILE_FOLDER].set_path(record.run_folder())
-        waiting = record.write_report and not record.report_path
+        waiting = not record.report_path
         self.report_pending_label.setVisible(waiting)
-        # An engineering retest with no metadata has nothing to show here.
-        has_content = bool(record.metadata) or record.write_report or bool(record.run_log_path)
-        self.report_card.setVisible(has_content)
 
     def _failure_link(self, link: str) -> None:
         self.failure_clicked.emit(UUID(link))

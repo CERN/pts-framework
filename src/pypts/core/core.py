@@ -81,9 +81,13 @@ from pypts.messages.links import (
 )
 from pypts.messages.logger_core_communication import LoggerToCore
 from pypts.messages.run_events import (
+    EndRun,
+    PassFinished,
+    PassStarted,
     PauseSequence,
     RecipeLoaded,
     ResumeSequence,
+    RunEnding,
     RunFinished,
     RunMetadata,
     RunPaused,
@@ -304,9 +308,9 @@ class Core:
         #: request included.
         self.stop_sent: set[str] = set()
 
-        #: True from RunStarted to RunFinished. A crash close does not wait
-        #: for the run's teardown, so with a run open it says the bench may
-        #: still be energised.
+        #: True from RunStarted to RunFinished - for an engineering run, across
+        #: all its passes. A crash close does not wait for the run's teardown,
+        #: so with a run open it says the bench may still be energised.
         self.run_open = False
 
         #: The loaded recipe, and the only copy of it: CORE owns it, and hands
@@ -314,13 +318,6 @@ class Core:
         #: and again after UnloadRecipe, which is what makes StartSequence
         #: refusable here.
         self.recipe: Recipe | None = None
-
-        #: Whether the run in progress has a report: the `write_report` of its
-        #: RunStarted, back to True when its RunFinished has been routed. False
-        #: only for the GUI's engineering-mode retest, whose events then go to
-        #: the HMI alone. Taken from the Sequencer's RunStarted rather than from
-        #: the StartSequence CORE relayed, because the Sequencer may refuse it.
-        self.run_has_report = True
 
         # Set by start_submodules(). A CORE built by a test may never start
         # them, so join_submodules() has to cope with them being absent.
@@ -515,9 +512,9 @@ class Core:
             case StartSequence(
                 sequence_name=sequence_name,
                 excluded_step_ids=excluded_step_ids,
-                write_report=write_report,
+                keep_open=keep_open,
             ):
-                self.start_sequence(sequence_name, excluded_step_ids, write_report)
+                self.start_sequence(sequence_name, excluded_step_ids, keep_open)
             case StopSequence():
                 # The operator's abort. Relayed unchanged; the Sequencer answers
                 # with the run's own RunFinished(STOP).
@@ -526,6 +523,10 @@ class Core:
                 # The operator's hold and release. Relayed unchanged, like
                 # StopSequence; the Sequencer answers with RunPaused and
                 # RunResumed when the hold actually begins and ends.
+                self.to_sequencer.send(message)
+            case EndRun():
+                # Close the open engineering run. Relayed unchanged; the
+                # Sequencer answers with RunEnding, then RunFinished.
                 self.to_sequencer.send(message)
             case UserPromptResponse() | UserTextResponse() | UserPathResponse():
                 # The operator's answer belongs to whoever asked the question.
@@ -558,33 +559,32 @@ class Core:
                     self.send_stop(REPORT)
             case RunStarted():
                 self.run_open = True
-                # Decides the routing of the whole run: an engineering-mode
-                # retest has no report, so nothing of it goes to the Report.
-                self.run_has_report = message.write_report
-                if not self.run_has_report:
-                    log.debug("CORE: this run has no report; its events go to the HMI only.")
                 self.relay_run_event(message)
-            case SequenceStarted():
+            case SequenceStarted() | PassStarted() | RunEnding():
+                # PassStarted and RunEnding (engineering runs) tell the Report
+                # which pass the rows that follow belong to.
                 self.relay_run_event(message)
+            case PassFinished():
+                # An engineering pass is over and the run stays open. The
+                # Report writes a preview of the run so far, so the results
+                # can be read before the run ends.
+                log.debug("CORE relaying PassFinished and asking for a preview report.")
+                self.to_hmi.send(message)
+                self.to_report.send(GenerateReport())
             case RunFinished():
                 # The Report closes the CSV on RunFinished, then builds the
                 # HTML on the GenerateReport sent right behind it - one queue,
                 # so the order is guaranteed.
-                if self.run_has_report:
-                    log.debug("CORE relaying RunFinished and asking for the report.")
-                    self.to_report.send(message)
-                    self.to_report.send(GenerateReport())
-                else:
-                    log.debug("CORE relaying RunFinished to the HMI; no report for this run.")
+                log.debug("CORE relaying RunFinished and asking for the report.")
+                self.to_report.send(message)
+                self.to_report.send(GenerateReport())
                 self.to_hmi.send(message)
-                self.run_has_report = True
                 self.run_open = False
             case RunMetadata():
                 # What the run has learned about the unit on the bench. The
                 # Report stamps it on every row; the HMI shows it beside the
                 # recipe name so the operator can see which unit this is.
-                if self.run_has_report:
-                    self.to_report.send(message)
+                self.to_report.send(message)
                 self.to_hmi.send(message)
             case SequenceFinished() | StepStarted() | StepFinished():
                 log.debug("CORE relaying %s to the HMI.", type(message).__name__)
@@ -598,10 +598,8 @@ class Core:
             case StepExecuted():
                 # The rich step record. Report only - the HMI already got the
                 # flat StepFinished, and this one must not cross the process
-                # boundary (see its docstring). Dropped for a run without a
-                # report; RunStarted already logged that once.
-                if self.run_has_report:
-                    self.to_report.send(message)
+                # boundary (see its docstring).
+                self.to_report.send(message)
             case UserPromptRequest() | UserTextRequest() | UserPathRequest():
                 # A step is waiting on the sequence thread for the answer to
                 # this. Relayed unchanged; the answer comes back through
@@ -615,20 +613,20 @@ class Core:
             case _:
                 unhandled(message)
 
-    def relay_run_event(self, message: RunStarted | SequenceStarted) -> None:
+    def relay_run_event(
+        self, message: RunStarted | SequenceStarted | PassStarted | RunEnding
+    ) -> None:
         """
-        RunStarted / SequenceStarted: to the HMI, and to the Report when the run has one.
+        A run event that is the Report's business as well as the HMI's.
 
-        Progress is the frontend's business, and these two are the Report's as
+        Progress is the frontend's business, and these are the Report's as
         well: RunStarted opens the CSV in the run folder, SequenceStarted names
-        the rows that follow. The same object is relayed rather than repacked,
-        so nothing is lost on the way.
+        the rows that follow, PassStarted and RunEnding say which pass of an
+        engineering run they belong to. The same object is relayed rather than
+        repacked, so nothing is lost on the way.
         """
-        if self.run_has_report:
-            log.debug("CORE relaying %s to the Report and the HMI.", type(message).__name__)
-            self.to_report.send(message)
-        else:
-            log.debug("CORE relaying %s to the HMI.", type(message).__name__)
+        log.debug("CORE relaying %s to the Report and the HMI.", type(message).__name__)
+        self.to_report.send(message)
         self.to_hmi.send(message)
 
     def handle_report_message(self, message: ReportToCore) -> None:
@@ -750,7 +748,7 @@ class Core:
         self,
         sequence_name: str,
         excluded_step_ids: tuple[UUID, ...] = (),
-        write_report: bool = True,
+        keep_open: bool = False,
     ) -> None:
         """
         Ask the Sequencer to run a sequence, handing over the recipe with it.
@@ -759,7 +757,7 @@ class Core:
         nothing loaded the command stops here and the operator is told why. The
         Sequencer is never asked to run a recipe it was not given.
 
-        `excluded_step_ids` and `write_report` (the GUI's engineering mode) are
+        `excluded_step_ids` and `keep_open` (the GUI's engineering mode) are
         copied onto the RunSequence unread.
         """
         if self.recipe is None:
@@ -776,13 +774,13 @@ class Core:
             )
             return
         log.debug(
-            "CORE asking the Sequencer to run sequence '%s' (%d steps left out, report: %s).",
+            "CORE asking the Sequencer to run sequence '%s' (%d steps left out, engineering: %s).",
             sequence_name,
             len(excluded_step_ids),
-            write_report,
+            keep_open,
         )
         self.to_sequencer.send(
-            RunSequence(self.recipe, sequence_name, excluded_step_ids, write_report)
+            RunSequence(self.recipe, sequence_name, excluded_step_ids, keep_open)
         )
 
     def set_config_parameter(self, key: str, value: str) -> None:

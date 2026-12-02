@@ -47,13 +47,16 @@ switched off, starts from every row ticked and none selected.
 from collections.abc import Callable
 from uuid import UUID
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QCursor, QFontMetrics, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QHeaderView,
     QMenu,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -63,7 +66,7 @@ from PySide6.QtWidgets import (
 from pypts.hmi.gui.palette import UNKNOWN_VERDICT, get_palette
 from pypts.hmi.gui.step_yaml_popup import StepYamlPopup
 from pypts.logger.log import log
-from pypts.messages.common_messages import StepOutcome
+from pypts.messages.common_messages import ResultType, StepOutcome
 from pypts.messages.run_events import SequenceSummary, StepStarted
 from pypts.recipe.step_source import StepSource
 from pypts.utilities.common import describe_step_values
@@ -89,6 +92,18 @@ _YAML_ROLE = Qt.ItemDataRole.UserRole + 1
 #: The row's depth in the call tree, whether it stands for a called sequence, and
 #: - for a group - whether it is unfolded. On the name cell with the rest.
 _DEPTH_ROLE = Qt.ItemDataRole.UserRole + 2
+
+#: How far outside the box round the fold arrow a click still counts as on it.
+_ARROW_SLACK_PX = 1
+
+#: Space between the fold arrow's glyph and the box drawn round it.
+_ARROW_BOX_PAD_PX = 1
+
+#: How strongly the dark theme's accent is drawn for that box.
+_DARK_BOX_ALPHA = 0.6
+
+#: The corner radius of that box.
+_ARROW_BOX_RADIUS_PX = 3
 _GROUP_ROLE = Qt.ItemDataRole.UserRole + 3
 _EXPANDED_ROLE = Qt.ItemDataRole.UserRole + 4
 #: The step's own name, without the indentation and the arrow the cell shows.
@@ -104,6 +119,9 @@ _UNFOLDED_ARROW = "\u25be"
 
 #: How far one level of the call tree is indented in the name column.
 _INDENT = "    "
+
+#: Before a group's arrow: room for the box drawn round it at the cell's edge.
+_ARROW_LEAD = " "
 
 #: The columns a resting pointer opens the YAML panel over, and the ones the
 #: row highlight paints: the step name and the description. The Result cell is
@@ -145,6 +163,74 @@ def step_numbers(depths: list[int]) -> list[str]:
     return numbers
 
 
+def arrow_box(option: QStyleOptionViewItem, widget: QWidget, depth: int) -> QRect:
+    """
+    The square drawn round a group's fold arrow, in viewport coordinates.
+
+    One calculation for the drawing (`_FoldArrowDelegate`) and the click
+    (`StepTableContent.arrow_span()`), so what looks like the control is the
+    control. Where the cell's text starts comes from the style itself
+    (`SE_ItemViewItemText`), so the tick box engineering mode puts before the
+    name is allowed for; the arrow follows the depth indent, on the first line
+    of a name that wraps.
+    """
+    text_rect = widget.style().subElementRect(
+        QStyle.SubElement.SE_ItemViewItemText, option, widget
+    )
+    metrics = QFontMetrics(option.font)
+    # The style draws the text this far inside its rectangle.
+    margin = widget.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, widget)
+    lead = metrics.horizontalAdvance(_INDENT * depth + _ARROW_LEAD)
+    glyph_left = text_rect.left() + margin + lead
+    glyph_width = metrics.horizontalAdvance(_FOLDED_ARROW)
+    flags = option.displayAlignment.value | Qt.TextFlag.TextWordWrap.value
+    block = metrics.boundingRect(text_rect, flags, option.text)
+    line_centre = block.top() + metrics.height() // 2
+    side = max(glyph_width, metrics.ascent()) + 2 * _ARROW_BOX_PAD_PX
+    centre = glyph_left + glyph_width // 2
+    return QRect(centre - side // 2, line_centre - side // 2, side, side)
+
+
+class _FoldArrowDelegate(QStyledItemDelegate):
+    """
+    The name column's painter: the cell as usual, then a small rounded square
+    round a group's fold arrow, so it reads as something to click.
+
+    Drawn, not part of the text: the cell's text, and with it the folding, the
+    YAML panel and the tests that read it, stays exactly as it was.
+    """
+
+    def __init__(self, table: QTableWidget) -> None:
+        super().__init__(table)
+        self._table = table
+        self.dark = False
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        super().paint(painter, option, index)
+        if not index.data(_GROUP_ROLE):
+            return
+        cell = QStyleOptionViewItem(option)
+        self.initStyleOption(cell, index)
+        box = arrow_box(cell, self._table, index.data(_DEPTH_ROLE) or 0)
+        palette = get_palette(self.dark)
+        # Light: the toolbar buttons' soft blue. Dark: their grey is lost on
+        # the charcoal rows, so the dark theme's accent, toned down.
+        colour = QColor(palette.button_border)
+        if self.dark:
+            colour = QColor(palette.accent_text)
+            colour.setAlphaF(_DARK_BOX_ALPHA)
+        pen = QPen(colour)
+        pen.setWidth(1)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(
+            QRectF(box).adjusted(0.5, 0.5, -0.5, -0.5), _ARROW_BOX_RADIUS_PX, _ARROW_BOX_RADIUS_PX
+        )
+        painter.restore()
+
+
 def _name_text(name: str, depth: int, is_group: bool, expanded: bool) -> str:
     """
     What a name cell shows: indented by depth, a group with its arrow.
@@ -157,7 +243,7 @@ def _name_text(name: str, depth: int, is_group: bool, expanded: bool) -> str:
     arrow = _FOLDED_ARROW
     if expanded:
         arrow = _UNFOLDED_ARROW
-    return f"{prefix}{arrow} {name}"
+    return f"{prefix}{_ARROW_LEAD}{arrow} {name}"
 
 
 def _set_brush_if_changed(item: QTableWidgetItem, role: Qt.ItemDataRole, color: str | None) -> None:
@@ -203,6 +289,9 @@ class StepTableContent(QWidget):
         super().__init__()
         self._dark = False
         self._running = False
+        #: The run's last result per step that was not SKIP - what a SKIP
+        #: (a stopped or halted pass) shows instead. Emptied when a run starts.
+        self._kept_outcomes: dict[UUID, StepOutcome] = {}
         self.table = QTableWidget()
         self.table.setObjectName("stepTable")
         self.table.setColumnCount(3)
@@ -237,6 +326,9 @@ class StepTableContent(QWidget):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(0, _NAME_WIDTH)
         self.table.setColumnWidth(2, _RESULT_WIDTH)
+        # The box round a group's fold arrow.
+        self._name_delegate = _FoldArrowDelegate(self.table)
+        self.table.setItemDelegateForColumn(0, self._name_delegate)
 
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -251,6 +343,10 @@ class StepTableContent(QWidget):
         # does not open it - a click shows the step on the right (§19).
         self.yaml_popup = StepYamlPopup(self)
         self.table.cellClicked.connect(self._clicked_cell)
+        #: Where the last mouse press landed, in viewport coordinates - what tells
+        #: a click on a group's arrow from a click elsewhere on its name.
+        self._press_position: QPoint | None = None
+        self.table.viewport().installEventFilter(self)
         self.table.cellDoubleClicked.connect(self._double_clicked_cell)
         # cellEntered needs mouse tracking: without it Qt reports a cell only
         # while a button is held.
@@ -486,7 +582,8 @@ class StepTableContent(QWidget):
         return source.python_file
 
     def reset_to_pending(self) -> None:
-        """Back to 'Pending' everywhere - a re-run starts from a clean table."""
+        """Back to 'Pending' everywhere - a new run starts from a clean table."""
+        self._kept_outcomes = {}
         self.hide_yaml_popup()
         for row in range(self.table.rowCount()):
             self.table.setItem(row, 2, self._pending_item())
@@ -535,6 +632,12 @@ class StepTableContent(QWidget):
         """
         self.stop_hover()
         if self._engineering:
+            on_arrow = column == 0 and self.is_group_row(row) and self._press_on_arrow(row)
+            if on_arrow and not self._tick_just_changed:
+                # The arrow folds in engineering mode too; the rest of the row selects.
+                self.hide_yaml_popup()
+                self.toggle_row(row)
+                return
             self._engineering_click(row)
             return
         if column == 0 and self.is_group_row(row):
@@ -552,6 +655,40 @@ class StepTableContent(QWidget):
             return
         self.hide_yaml_popup()
         self.step_clicked.emit(self._row_step_id(row))
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt virtual
+        """Note where each mouse press on the table lands; never consumes it."""
+        if (
+            watched is self.table.viewport()
+            and event.type() == QEvent.Type.MouseButtonPress
+            and isinstance(event, QMouseEvent)
+        ):
+            self._press_position = event.position().toPoint()
+        return super().eventFilter(watched, event)
+
+    def _press_on_arrow(self, row: int) -> bool:
+        """Whether the last press landed on `row`'s fold arrow (a group's name cell)."""
+        if self._press_position is None:
+            return False
+        left, right = self.arrow_span(row)
+        return left <= self._press_position.x() <= right
+
+    def arrow_span(self, row: int) -> tuple[int, int]:
+        """
+        The fold arrow of a group row, as (left, right) in viewport x: the box
+        drawn round it (`arrow_box()`), a pixel either side.
+        """
+        box = self.arrow_box(row)
+        return box.left() - _ARROW_SLACK_PX, box.right() + _ARROW_SLACK_PX
+
+    def arrow_box(self, row: int) -> QRect:
+        """The box round `row`'s fold arrow, in viewport coordinates."""
+        index = self.table.model().index(row, 0)
+        option = QStyleOptionViewItem()
+        option.rect = self.table.visualRect(index)
+        self._name_delegate.initStyleOption(option, index)
+        depth = self.table.item(row, 0).data(_DEPTH_ROLE) or 0
+        return arrow_box(option, self.table, depth)
 
     # --- The hover that opens the panel ---------------------------------------
 
@@ -1065,9 +1202,20 @@ class StepTableContent(QWidget):
             self.table.scrollToItem(shown_item, QAbstractItemView.ScrollHint.EnsureVisible)
 
     def show_outcome(self, outcome: StepOutcome) -> None:
+        """
+        A step's result on its row. Within one run a SKIP never replaces a
+        result the row already has - an engineering pass that was stopped
+        leaves the earlier passes' results showing.
+        """
         row = self._find_row(outcome.step_id)
         if row is None:
             return
+        if outcome.result is ResultType.SKIP:
+            kept = self._kept_outcomes.get(outcome.step_id)
+            if kept is not None:
+                outcome = kept
+        else:
+            self._kept_outcomes[outcome.step_id] = outcome
         item = self._state_item(str(outcome.result))
         # The reason first, then the values - on every verdict, so a PASS row
         # says what was measured too.
@@ -1097,6 +1245,7 @@ class StepTableContent(QWidget):
         # to is a momentary thing, and a theme switch ends the gesture.
         self.hide_yaml_popup()
         self._dark = dark
+        self._name_delegate.dark = dark
         self.yaml_popup.set_dark(dark)
         if self._engineering:
             for row in range(self.table.rowCount()):

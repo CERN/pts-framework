@@ -51,9 +51,13 @@ class Stream:
 
     Thread-safe: test code may push from threads of its own. A stream with
     `path` None (streams are off for this run) accepts pushes and writes nothing.
+    `fresh` True empties the file first instead of appending to it - a later
+    pass of an engineering run recording a stream again.
     """
 
-    def __init__(self, name: str, path: Path | None, unit: str | None) -> None:
+    def __init__(
+        self, name: str, path: Path | None, unit: str | None, fresh: bool = False
+    ) -> None:
         self.name = name
         self.path = path
         self.unit = unit
@@ -63,12 +67,17 @@ class Stream:
         self._closed = False
         self._drop_logged = False
         if path is not None:
-            self._open(path)
+            self._open(path, fresh)
 
-    def _open(self, path: Path) -> None:
+    def _open(self, path: Path, fresh: bool) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        is_new = not path.exists() or path.stat().st_size == 0
-        self._handle = open(path, mode="a", newline="", encoding="utf-8")  # noqa: SIM115
+        if fresh:
+            mode = "w"
+            is_new = True
+        else:
+            mode = "a"
+            is_new = not path.exists() or path.stat().st_size == 0
+        self._handle = open(path, mode=mode, newline="", encoding="utf-8")  # noqa: SIM115
         self._writer = csv.writer(self._handle)
         if is_new:
             if self.unit:

@@ -87,10 +87,10 @@ class SequenceSummary:
 
 # --- Progress: messages, on a link union and sent on their own ----------------
 #
-# All seven are live. CORE relays them unchanged
+# All are live. CORE relays them unchanged
 # (`core.py: handle_sequencer_message()`) and both frontends render them
 # through the presentation hooks in `hmi/hmi_client.py`. The senders:
-# `Sequencer.execute_sequence()` for the run-level pair, the step layer
+# the Sequencer for the run- and pass-level events, the step layer
 # (through `Runtime.emit`) for the sequence and step events, and
 # `Core.load_recipe()` for `RecipeLoaded`.
 
@@ -114,7 +114,7 @@ class RecipeLoaded:
     sequences: tuple[SequenceSummary, ...]
 
 
-# Sender: Sequencer.execute_sequence(). Receiver: hmi_client.py show_run_started()
+# Sender: Sequencer.open_run(). Receiver: hmi_client.py show_run_started()
 @dataclass
 class RunStarted:
     """
@@ -132,10 +132,10 @@ class RunStarted:
     panel follows. Either is "" when it could not be made - no folder, or no
     Logger process to write a run log.
 
-    `write_report` False is an engineering-mode retest: the Sequencer made no
-    folder and no run log, and CORE routes nothing of this run to the Report.
-    CORE routes on this field, not on what it asked for, because the
-    Sequencer is the one that decides whether a run starts at all.
+    `keep_open` True is an engineering run (the GUI's engineering mode): it
+    stays open after each pass - PassStarted / PassFinished - until EndRun,
+    and RunFinished comes only then, after the run's teardown. False is an
+    ordinary run: one pass, no pass events, RunFinished as soon as it is over.
     """
 
     recipe_name: str
@@ -145,16 +145,64 @@ class RunStarted:
     metadata_names: tuple[str, ...] = ()
     run_dir: str = ""
     run_log_path: str = ""
-    write_report: bool = True
+    keep_open: bool = False
 
 
-# Sender: Sequencer.execute_sequence(). Receiver: hmi_client.py show_run_finished()
+# Sender: Sequencer.close_run(). Receiver: hmi_client.py show_run_finished()
 @dataclass
 class RunFinished:
-    """Execution finished, for any reason. `outcomes` is flat, in execution order."""
+    """
+    The run is over, for any reason. `outcomes` is flat, one per step.
+
+    For an ordinary run, in execution order. For an engineering run, one per
+    step that produced a result in any pass: its latest result that was not
+    SKIP (a SKIP only where the step has nothing else), in the order the steps
+    first finished - and `result` is the verdict of exactly those.
+    """
 
     result: ResultType
     outcomes: tuple[StepOutcome, ...] = ()
+
+
+# Sender: Sequencer.run_pass(), engineering runs only.
+# Receivers: report.py (stamps the rows) and hmi_client.py show_pass_started()
+@dataclass
+class PassStarted:
+    """
+    One pass of an engineering run has begun: a Start or a Space, numbered from 1.
+
+    The first follows RunStarted at once. An ordinary run sends none.
+    """
+
+    pass_number: int
+
+
+# Sender: Sequencer.run_pass(), engineering runs only.
+# Receiver: hmi_client.py show_pass_finished(); CORE asks the Report for a preview.
+@dataclass
+class PassFinished:
+    """
+    One pass of an engineering run has ended; the run stays open.
+
+    `result` and `outcomes` are this pass's own: the steps it ran, flat, in
+    execution order. The run's verdict comes with RunFinished.
+    """
+
+    pass_number: int
+    result: ResultType
+    outcomes: tuple[StepOutcome, ...] = ()
+
+
+# Sender: Sequencer.close_run(), engineering runs only.
+# Receivers: report.py (stamps the rows) and hmi_client.py show_run_ending()
+@dataclass
+class RunEnding:
+    """
+    An engineering run is closing: its teardown runs now, then RunFinished.
+
+    Sent once, after the last PassFinished - whatever ended the run: EndRun,
+    an unload, the application closing, or a step that halted the run.
+    """
 
 
 # Sender: Sequencer, at the hold point. Receiver: hmi_client.py show_run_paused()
@@ -306,6 +354,17 @@ class ResumeSequence:
 
     Rides two links like StopSequence. The confirmation is RunResumed - sent
     only if a hold had actually begun.
+    """
+
+
+@dataclass
+class EndRun:
+    """
+    Close the open engineering run: its teardown, its devices, its report.
+
+    Rides two links like StopSequence, relayed unchanged by CORE. Asked during
+    a pass, the run ends once that pass has. With no run open it does nothing.
+    The confirmation is RunEnding, then RunFinished. GUI only.
     """
 
 

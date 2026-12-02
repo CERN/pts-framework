@@ -24,7 +24,7 @@ Next Steps
 
 Sequencer refactor
 
-- Keep sequencer alive and retain step results so steps can be repeated. 
+- [x] Keep sequencer alive and retain step results so steps can be repeated. - done 2026-12-01: the Sequencer was never killed; the run's state was. In engineering mode Start/Space open one run that stays open across passes (globals, folder, log, report, devices kept) until End run / unload / close / halt; then the whole teardown runs. A step's latest non-SKIP result counts; CSV keeps every attempt (pass column). See implementation status §1.108.
 For now i think we are killing the sequencer on the end of a run - 
 but if we are in engineering mode (or later if we add this feature to run per-step)
 then we do not want to loose the previous results and spawn fresh sequencer.
