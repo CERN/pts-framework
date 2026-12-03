@@ -537,6 +537,27 @@ library at all and turns every failure of its far end into one clear error.</p>
 <p>The driver process is a daemon, and a daemon cannot have children: do not use
 <code>multiprocessing</code> inside a driver. Threads are allowed though!</p>
 </details>
+<details>
+<summary>5.6 Annotate every operation and give it a docstring</summary>
+<p>The HAL monitor offers every device a <b>device panel</b>: double-click the device and each
+operation appears as a form a person fills in and calls. The panel knows nothing of your driver;
+it is built from your methods' signatures and docstrings (<code>describe_operations()</code> in
+<code>pyhal/base_driver.py</code>):</p>
+<ul>
+<li>the <b>parameter annotations</b> decide how typed text is read: <code>str</code> as typed,
+<code>int</code> / <code>float</code> / <code>bool</code> as such, anything else
+(<code>float | None</code>, <code>list[float]</code>, <code>dict[str, Any]</code>) as a Python
+literal;</li>
+<li><b>defaults</b> are shown as hints, and an empty field uses them;</li>
+<li>the <b>docstring</b> is the help text under the operation.</li>
+</ul>
+<pre><code class="py">def set_voltage(self, channel: int, volts: float) -&gt; None:
+    """Set the output voltage of a channel, 0 to 30 V."""
+</code></pre>
+<p>A method that implements a verb of its device type inherits the type's docstring when it has
+none. <code>pyhal.drivers.simulated</code> (a simulated supply and multimeter) shows the
+pattern.</p>
+</details>
 
 <h2>6. What the framework does for you</h2>
 <details>
@@ -694,6 +715,9 @@ of the technician's panel.</td></tr>
 <td>5.4</td><td>The device fails at open with a bare <code>No module named ...</code>.</td></tr>
 <tr><td>No <code>multiprocessing</code> inside the driver; threads are allowed.</td>
 <td>5.5</td><td><code>daemonic processes are not allowed to have children</code>.</td></tr>
+<tr><td>Annotate every operation's parameters and return value; give it a docstring.</td>
+<td>5.6</td><td>The device panel reads every typed value as a Python literal and shows no
+help.</td></tr>
 </table>
 
 <p class="sub">This guide mirrors <code>src/pyhal/pyhal.md</code> (<i>Writing a driver</i>);

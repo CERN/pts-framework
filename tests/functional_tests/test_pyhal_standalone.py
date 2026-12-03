@@ -603,3 +603,42 @@ def test_connect_with_window_reports_a_failed_start(hal_port, tmp_path, monkeypa
     assert "File contains no section headers" in str(caught.value)
     # A HAL that never served opened no window.
     assert _monitor_pids(hal_port) == []
+
+
+# --- the bench demo ---------------------------------------------------------------------
+
+BENCH_DEMO_TESTS = (
+    Path(__file__).resolve().parents[2]
+    / "resources"
+    / "recipes"
+    / "HAL_recipes"
+    / "bench_demo_tests.py"
+)
+
+
+def test_the_bench_demo_runs_on_the_simulated_devices(hal_port, tmp_path):
+    """bench_demo_tests.py through a real HAL, as bench_demo_standalone.py runs it (no weather:
+    that step needs internet)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bench_demo_tests", BENCH_DEMO_TESTS)
+    assert spec is not None and spec.loader is not None
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    bench = tmp_path / "bench.ini"
+    bench.write_text(
+        "[psu1]\ndriver = pyhal.drivers.simulated.SimulatedPsu\n"
+        "[dmm1]\ndriver = pyhal.drivers.simulated.SimulatedDmm\n",
+        encoding="utf-8",
+    )
+    with pyhal.connect(str(bench), hal_port, log_dir=str(tmp_path / "logs")):
+        assert demo.psu_identify()["identity"].startswith("PyHAL,SimulatedPsu")
+        powered = demo.psu_power_up()
+        assert 4.9 < powered["volts"] < 5.1
+        assert 0.48 < powered["amps"] < 0.52
+        assert demo.psu_current_limit()["mode"] == "CC"
+        assert demo.psu_power_down()["volts"] == 0.0
+        assert 3.25 < demo.dmm_dc_volts()["dc_volts"] < 3.35
+        waveform = demo.dmm_ac_waveform()
+        assert waveform["points"] == 200
+        assert 1.3 < waveform["peak_volts"] < 1.5

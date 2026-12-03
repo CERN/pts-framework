@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026 CERN <home.cern>
+#
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+# The bench demo: a power supply, a multimeter and a weather station, all HAL
+# devices reached by logical name from bench_demo_tests.py. The same test
+# functions run without PyPTS from bench_demo_standalone.py.
+#
+# psu1 and dmm1 are simulated (src/pyhal/drivers/simulated.py): no hardware
+# needed. Declare the devices in bench.ini (beside config.ini):
+#
+#   [psu1]
+#   driver = pyhal.drivers.simulated.SimulatedPsu
+#
+#   [dmm1]
+#   driver = pyhal.drivers.simulated.SimulatedDmm
+#
+#   [meteo_Meyrin]
+#   driver = pyhal.drivers.weather.OpenMeteoDriver
+#   place = CERN Meyrin
+#   latitude = 46.23
+#   longitude = 6.05
+#
+# The weather step needs internet access; without it that step ends ERROR.
+# While it runs, the HAL monitor (python run_hal.py) shows the devices, and a
+# device's panel (double-click it) calls the same operations by hand.
+name: Bench demo
+description: A simulated supply and multimeter and a weather station, reached as HAL devices.
+version: 0.2
+---
+sequence_name: Main
+description: Powers the supply up and down, reads the meter, reads the weather.
+steps:
+  - steptype: PythonModule
+    step_name: Supply identity
+    description: The supply answers who it is.
+    module: bench_demo_tests.py
+    method_name: psu_identify
+    outputs:
+      identity: {type: pass}
+  - steptype: PythonModule
+    step_name: Supply power up
+    description: 5 V into 10 ohm - about 0.5 A, constant voltage.
+    module: bench_demo_tests.py
+    method_name: psu_power_up
+    outputs:
+      volts: {type: range, min: 4.9, max: 5.1}
+      amps: {type: range, min: 0.48, max: 0.52}
+  - steptype: PythonModule
+    step_name: Supply current limit
+    description: 12 V asked with a 0.5 A limit - the supply holds 0.5 A at about 5 V.
+    module: bench_demo_tests.py
+    method_name: psu_current_limit
+    outputs:
+      volts: {type: range, min: 4.9, max: 5.1}
+      amps: {type: range, min: 0.49, max: 0.51}
+      mode: {type: equals, value: CC}
+  - steptype: PythonModule
+    step_name: Supply power down
+    description: Output off - nothing delivered.
+    module: bench_demo_tests.py
+    method_name: psu_power_down
+    outputs:
+      volts: {type: range, min: 0, max: 0.01}
+  - steptype: PythonModule
+    step_name: Meter DC volts
+    description: The simulated 3.3 V rail.
+    module: bench_demo_tests.py
+    method_name: dmm_dc_volts
+    outputs:
+      dc_volts: {type: range, min: 3.25, max: 3.35}
+  - steptype: PythonModule
+    step_name: Meter AC waveform
+    description: 1 V RMS at 50 Hz - a peak near 1.41 V.
+    module: bench_demo_tests.py
+    method_name: dmm_ac_waveform
+    outputs:
+      points: {type: equals, value: 200}
+      peak_volts: {type: range, min: 1.3, max: 1.5}
+      frequency_hz: {type: range, min: 49.9, max: 50.1}
+  - steptype: PythonModule
+    step_name: Weather at CERN
+    description: Temperature the Earth has; wind below hurricane force.
+    module: bench_demo_tests.py
+    method_name: weather_at_cern
+    outputs:
+      temperature_c: {type: range, min: -40, max: 50}
+      wind_speed_kmh: {type: range, min: 0, max: 200}

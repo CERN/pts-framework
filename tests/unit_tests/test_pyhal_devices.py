@@ -89,10 +89,11 @@ def loop_devices():
 
 
 def test_open_reuses_an_open_device(loop_devices):
-    device_type, operations = loop_devices.open("loop1")
+    device_type, operations, signatures = loop_devices.open("loop1")
     first = loop_devices.call("loop1", "process_id", [], {})
     assert device_type == "Other"
     assert "echo" in operations
+    assert [signature["name"] for signature in signatures] == operations
     loop_devices.open("loop1")
     assert loop_devices.call("loop1", "process_id", [], {}) == first
     assert loop_devices.open_names() == ["loop1"]

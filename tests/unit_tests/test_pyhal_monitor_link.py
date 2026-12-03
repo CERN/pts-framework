@@ -295,3 +295,61 @@ def test_a_refused_stop_still_says_what_was_not_torn_down(start_hal, make_link, 
     assert str(caught.value) == (
         "The HAL server did not stop: The HAL server is shutting down. Not torn down: psu1"
     )
+
+
+# --- the device panel's requests -------------------------------------------------------
+
+
+def test_open_device_answers_the_operations_and_their_descriptions(start_hal, make_link):
+    hal = start_hal()
+    link = make_link(hal.port)
+    opened = link.open_device("loop1")
+    assert opened.device == "loop1"
+    assert opened.device_type == "Other"
+    assert [item["name"] for item in opened.signatures] == opened.operations
+    echo = next(item for item in opened.signatures if item["name"] == "echo")
+    assert echo["parameters"][0]["name"] == "value"
+    assert echo["parameters"][0]["annotation"] == "Any"
+    assert link.status().devices[0]["state"] == "open"
+
+
+def test_call_returns_the_value_and_raises_the_drivers_error(start_hal, make_link):
+    hal = start_hal()
+    link = make_link(hal.port)
+    assert link.call("loop1", "echo", [], {"value": [1, 2.5, "x"]}) == [1, 2.5, "x"]
+    with pytest.raises(DriverError, match="'fail' failed: RuntimeError: boom"):
+        link.call("loop1", "fail", ["boom"], {})
+    with pytest.raises(DriverError, match="No device 'nope' is configured"):
+        link.call("nope", "echo", [1], {})
+
+
+def test_call_refuses_an_argument_the_protocol_cannot_carry(start_hal, make_link):
+    hal = start_hal()
+    link = make_link(hal.port)
+    with pytest.raises(DriverError, match="The arguments of 'echo' cannot be sent"):
+        link.call("loop1", "echo", [{1, 2}], {})
+
+
+def test_the_panel_requests_leave_the_device_open_and_close_device_closes_it(
+    start_hal, make_link
+):
+    hal = start_hal()
+    link = make_link(hal.port)
+    link.open_device("loop1")
+    link.call("loop1", "echo", [1], {})
+    # Each request's connection has closed: the device stays open (D36).
+    _wait_for_connections(hal, 0)
+    assert link.status().devices[0]["state"] == "open"
+    link.close_device("loop1")
+    assert link.status().devices[0]["state"] == "configured"
+
+
+def test_the_panel_requests_raise_when_no_hal_answers(make_link):
+    port = _free_port()
+    link = make_link(port)
+    with pytest.raises(DriverError, match="No HAL server answered"):
+        link.open_device("loop1")
+    with pytest.raises(DriverError, match="No HAL server answered"):
+        link.call("loop1", "echo", [1], {})
+    with pytest.raises(DriverError, match="No HAL server answered"):
+        link.close_device("loop1")

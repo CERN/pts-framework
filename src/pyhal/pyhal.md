@@ -42,16 +42,19 @@ def read_kernel():
 | `hal_log.py` | The HAL's own log file: `start_log_file()`, `stop_log_file()`, `default_log_dir()`, `LOG_FORMAT`, `RECORD_START`, `TRACE` (*Logs*) |
 | `__main__.py` | `python -m pyhal`: serve (with `--window`, its monitor window: `open_window()`, `close_window()`), `--close-all`, `--stop`; the exit handlers (`ExitHandlers`) |
 | `monitor/__init__.py` | Docstring only: the HAL monitor package. **The only place PySide6 is imported**; `pyhal` never imports `pyhal.monitor`, so `import pyhal` (every driver process runs it) stays light (*The monitor*) |
-| `monitor/link.py` | `MonitorLink`: the monitor's connections to the HAL, no Qt: `status()`, `close_all()`, `stop()`, `start()` (log folder, log level, nonce), `close()`, `log_tail()`; `POLL_TIMEOUT_S` |
-| `monitor/window.py` | `MonitorWindow` (PySide6): the window, its poll timer, workers and log view, and `exit_with_hal`; `REFRESH_S`, `LOG_VIEW_MAX_LINES` |
+| `monitor/link.py` | `MonitorLink`: the monitor's connections to the HAL, no Qt: `status()`, `close_all()`, `stop()`, `close()`, `log_tail()`, and the device panel's `open_device()`, `call()`, `close_device()`; `POLL_TIMEOUT_S` |
+| `monitor/window.py` | `MonitorWindow` (PySide6): the window, its poll timer, workers and log view, `exit_with_hal`, and its device panels (`open_panel()`, `panels`); `REFRESH_S`, `LOG_VIEW_MAX_LINES` |
+| `monitor/device_panel.py` | `DevicePanel` (PySide6): one device's operations as forms to fill in and call (*Device panels*); `RESULT_LINES` |
+| `monitor/arguments.py` | The device panel's text, no Qt: `parse_value()`, `build_call()`, `signature_text()`, `field_hint()`, `format_result()`, `ArgumentError`; `RESULT_MAX_CHARS` |
 | `monitor/__main__.py` | `python -m pyhal.monitor [--port N] [--exit-with-hal]`; sets the light colour scheme |
-| `base_driver.py` | `BaseDriver` (ABC: `connect`, `teardown`, `recover`), `DriverError`, `LIFECYCLE_METHODS`, `operations_of()` |
+| `base_driver.py` | `BaseDriver` (ABC: `connect`, `teardown`, `recover`), `DriverError`, `LIFECYCLE_METHODS`, `operations_of()`, `describe_operations()` (each operation's parameters, annotations, defaults and docstring, as text) |
 | `device_types.py` | `PSU`, `DMM`, `Scope`, `SSH`, `Load`, `Other`; `DEVICE_TYPES`, `DEVICE_TYPE_NAMES` |
 | `connection_driver.py` | `ConnectionDriver`, one device as test code sees it: **every public name on it is the driver's operation** (its own members are all `_private`, so no name is reserved), with `CALL_TIMEOUT_S` (30 s, the same for every device) and its teardown ladder: `_close()` escalating to the rescue (`_rescue()`, `RESCUE_TIMEOUT_S`); below it, the driver process: `driver_process_main()`, `load_driver_class()` with `load_driver_file()`, `split_driver_file()`, `driver_module_name()` and `DRIVER_FILE_MODULE_PREFIX`, `answer()` |
 | `device_control.py` | `DeviceInfo` (name, device type, operations, is open), what `device_info()` returns. `recover_device()` and `device_info()` are functions, not methods, so they take no name away from drivers; they live in `client.py` |
 | `drivers/loopback.py` | `LoopbackDriver` (Other): no hardware; tests, demo, smoke check |
 | `drivers/ssh.py` | `SshDriver` (SSH): the reference driver, paramiko |
 | `drivers/weather.py` | `OpenMeteoDriver` (Other): a weather station on the internet, standard library only; the showcase driver |
+| `drivers/simulated.py` | `SimulatedPsu` (PSU) and `SimulatedDmm` (DMM): instruments in software, standard library only; demos, training, tests (*Simulated instruments*) |
 
 `pyhal` never imports `pypts` (quality test `tests/quality_tests/test_pyhal_independence.py`). It logs
 through `logging.getLogger(__name__)`: in the HAL server its records go to the HAL's own log
@@ -67,7 +70,8 @@ file (*Logs*), which PyPTS re-logs as `HAL: ...` (`core/hal_link.py`); in a clie
    `Device ssh1`, that runs `driver_process_main()`. Spawn hands the child this process's
    `sys.path`, so a source-tree run (`run_pypts.py`) and a driver beside it import there too.
 3. The driver process sends its log records and printed lines back over the Pipe, imports and
-   builds the driver, and sends `hello` (device type and operations) or `fatal` with the reason.
+   builds the driver, and sends `hello` (device type, operations and their descriptions,
+   `describe_operations()`) or `fatal` with the reason.
    `_open()` then calls `connect(settings)`. If anything in `_open()` fails, including an
    interrupt, the process is killed and nothing is left running.
 4. `device.execute("uname -r")` goes through `__getattr__`: ConnectionDriver has no public
@@ -85,7 +89,7 @@ Each message is a pickled tuple whose first item is its kind (constants in
 | Message | Direction |
 |---|---|
 | `(method, args, kwargs)` | HAL server → driver process: one call |
-| `("hello", device_type, operations)` | driver process → HAL server, once, first |
+| `("hello", device_type, operations, signatures)` | driver process → HAL server, once, first; `signatures` is `describe_operations()` of the driver class |
 | `("fatal", reason)` | driver process → HAL server, instead of hello |
 | `("log", level, logger_name, message)` | driver process → HAL server, any time |
 | `("printed", line)` | driver process → HAL server, any time |
@@ -204,7 +208,7 @@ client is not; every request has exactly one answer, except `beat`, which has no
 | HAL → client | Fields |
 |---|---|
 | `hello` | `pid`, `nonce` (or null), `version`, `bench`, `bench_sha256`, `log`, `open`, `clients` (the other clients connected; below) |
-| `opened` | `device`, `device_type`, `operations` |
+| `opened` | `device`, `device_type`, `operations`, `signatures` (one description per operation, in the order of `operations`: `name`, `doc`, `returns`, `parameters`, each parameter `name`, `kind`, `annotation`, `default`, `required`; `describe_operations()`) |
 | `result` | `value` |
 | `recovered` | `device` |
 | `info` | `device`, `device_type`, `operations`, `is_open` |
@@ -429,7 +433,32 @@ devices: name, type, state, last error. A log view with the latest 500 records
 **Buttons.** *Close all devices* and *Stop HAL* each ask first, and say that every open device
 is torn down, also those of other clients; they are enabled while a HAL answers. One action
 runs at a time, and the status bar shows its result; devices that were not torn down also open
-a warning.
+a warning. *Open device panel* (enabled while a HAL answers and a device is selected) opens the
+selected device's panel; so does a double-click on a device (*Device panels* below).
+
+**Device panels** (`device_panel.py`, `arguments.py`; user decisions 2026-12-02). One window
+per device, kept in `MonitorWindow.panels`; asking again for an open one brings it to the
+front, and a closed one is replaced. A panel is a window of its own with the monitor as its
+parent, so closing the monitor closes its panels. It is **generic**: it opens the device
+(`MonitorLink.open_device()`, an `open` request) and builds itself from the `opened` answer's
+`signatures` - one box per operation, titled with its signature (`set_voltage(channel: int,
+volts: float) -> None`), its docstring under the title, one field per parameter with the
+annotation and the default as its grey hint (required ones marked `*`), a *Call* button and the
+result (Python's own layout, `pprint`, cut at `RESULT_MAX_CHARS`; a `DriverError` in red). A
+field's text is read by the parameter's annotation as written (`arguments.parse_value()`):
+`str` as typed; `int`, `float`, `bool` as such; no annotation, `Any` or a union with `str` or
+`Any` in it as a Python literal, else as the text itself; anything else as a Python literal
+(`ast.literal_eval`). An empty field is not passed, so the driver's default applies; an empty
+required field is refused before anything is sent. *Open again* repeats the `open`; *Close
+device* sends `close` (its teardown runs; the next call opens it again).
+
+- **No check against a run.** A panel's call goes through whatever else uses the device, a
+  PyPTS run included: the HAL takes requests one at a time but locks no device between calls
+  (user decision 2026-12-02; *Known gaps*).
+- **Closing a panel sends nothing**: the device stays open as the last call left it (D36), and
+  the next client to connect is warned of devices open that no client uses.
+- Every request runs on a worker thread on a short connection of its own (`MonitorLink`), which
+  the HAL counts as a client while it is connected; one call per operation at a time.
 
 **Refresh.** Every `REFRESH_S` (1 s, `window.py`) the window polls `status`. A poll that does
 not answer within `POLL_TIMEOUT_S` (2 s, `link.py`) shows *not reachable*; the next poll tries
@@ -450,7 +479,8 @@ ends its own window at its exit (*python -m pyhal*, *The window*); this is the n
 that was killed without one.
 
 **It sends nothing on its own.** The monitor never sends `close_all` or `shutdown` except from
-its two buttons, after the user confirmed. Its connections never send a parting request, so
+its two buttons, after the user confirmed, and `open`, `call` and `close` only from a device
+panel, when its user opens it or presses one of its buttons. Its connections never send a parting request, so
 closing the window - by hand, asking nothing - a failed poll or an exit leave the HAL and the
 bench alone (D36). Closing the window during *Close all* or *Stop* hides it, but the process
 waits for that action to finish (it logs `Waiting for ... to finish before the monitor
@@ -681,17 +711,21 @@ changes both files too.
    when the driver was stuck (the ladder's rescue rung), so it must work right after
    `connect()` on an instrument in any state, and be harmless when nothing is open. A crash
    close, or CORE crashing, skips it (*Lifetime*).
-3. Log with `logging.getLogger(__name__)`. Any public method name is allowed - `close`,
+3. **Annotate every operation's parameters and return value, and give it a docstring**: the
+   HAL monitor's device panel is built from them (`describe_operations()`, *Device panels*) -
+   the annotation decides how a typed value is read, the docstring is the help text. A method
+   that implements a device-type verb inherits the device type's docstring when it has none.
+4. Log with `logging.getLogger(__name__)`. Any public method name is allowed - `close`,
    `open` and `name` included: ConnectionDriver keeps all its own members `_private`, so no
    name is reserved. Do not start
    `multiprocessing` processes from a
    driver: the driver process is a daemon, and a daemon cannot have children.
-4. Import the vendor library at the top of the driver module, with an `ImportError` that names
+5. Import the vendor library at the top of the driver module, with an `ImportError` that names
    the extra to install (see `drivers/ssh.py`). A driver that needs no vendor library and
    turns every failure of its far end into one `DriverError` is `drivers/weather.py`.
-5. Test it in-process with the vendor library mocked (`test_hal_ssh.py`), and through a real
+6. Test it in-process with the vendor library mocked (`test_hal_ssh.py`), and through a real
    driver process with the loopback pattern (`test_hal_connection.py`).
-6. A driver outside the framework is one file named in `bench.ini` by its path
+7. A driver outside the framework is one file named in `bench.ini` by its path
    (`driver = acme_psu.py:AcmePsuDriver`, relative to `bench.ini`), or a package of the user's
    own named by its dotted path - see *Configuration*.
 
@@ -726,11 +760,36 @@ a station that cannot be reached fails the device at open. Verbs beyond `Other`'
 Every failure of the far end (unreachable, HTTP error with Open-Meteo's `reason`, an answer
 that is not JSON or lacks a reading) is a `DriverError`. The showcase recipe is
 `resources/recipes/HAL_recipes/meteo_demo.yml`: temperature and wind at CERN from
-one device, `meteo1`.
+one device, `meteo_Meyrin`.
+
+## Simulated instruments
+
+`drivers/simulated.py`, standard library only: instruments in software for demos, training and
+tests without a bench. They behave as the real thing does as far as test code can see: the
+device type's verbs, settings from the bench section, `DriverError` on a bad channel, value or
+range, a little Gaussian noise on every reading, and a teardown that leaves the instrument safe.
+
+- **`SimulatedPsu`** (PSU), plus `identify()` and `channel_status(channel)` (`channel`,
+  `output_on`, `set_volts`, `limit_amps`, `volts`, `amps`, `mode` `CV` / `CC` / `OFF`). Each
+  channel drives a resistive load: the set voltage while the load draws less than the current
+  limit (CV), the limit otherwise (CC). Keys: `channels` (2), `max_volts` (30), `max_amps` (5),
+  `load_ohms` (10), `noise_pct` (0.1), `seed` (none; when set, the same readings on every run).
+  Teardown switches every output off.
+- **`SimulatedDmm`** (DMM), plus `identify()` and `configuration()`. A fixed signal per
+  function: a DC level, or a sine of `signal_hz` with an RMS value; a reading beyond the range
+  raises `Over range: ...`. Keys: `dc_volts` (3.3), `ac_volts_rms` (1.0), `dc_amps` (0.25),
+  `ac_amps_rms` (0.1), `resistance_ohms` (1000), `signal_hz` (50), `noise_pct` (0.1), `seed`.
+  Until configured: `DC_VOLTS`, 10 V range, 100 points at 1000 Hz; at most `MAX_POINTS`
+  (100 000) points.
+
+The **bench demo** uses them: `resources/recipes/HAL_recipes/bench_demo.yml` (PyPTS) and
+`bench_demo_standalone.py` (a plain script, `with pyhal.connect(bench):`) run the same test
+functions, `bench_demo_tests.py`, on `psu1`, `dmm1` and `meteo_Meyrin`; the bench sections are
+in the recipe's header.
 
 ## Packaging
 
-The core ships no driver library; `loopback.py` and `weather.py` need none. Extras: `[ssh]` paramiko, `[ni]` nidmm + hightime,
+The core ships no driver library; `loopback.py`, `weather.py` and `simulated.py` need none. Extras: `[ssh]` paramiko, `[ni]` nidmm + hightime,
 `[serial]` pyserial, `[hardware]` all three. `.gitignore` carries `!/src/pyhal/drivers/`
 because its bare `drivers` rule would otherwise hide the shipped drivers.
 
@@ -778,6 +837,15 @@ because its bare `drivers` rule would otherwise hide the shipped drivers.
     `close()` (or the end of a `with`), a `connect()` right away can still be welcomed by that
     HAL before it has read the `shutdown`; the HAL then exits and the new client's calls fail
     (D28). Nothing stays open: the HAL's exit tears every device down.
-- No PSU, DMM, Scope or Load driver ships yet; only the device-type bases.
+- No driver for a real PSU, DMM, Scope or Load ships yet: only the device-type bases and the
+  simulated PSU and DMM (*Simulated instruments*).
+- **Device panels** (*The monitor*): a panel's call is not checked against a run - clicking an
+  operation during a PyPTS run that uses the same device interleaves with the test (user
+  decision 2026-12-02; harmless for simulated devices, not for a real supply). A device a panel
+  opened stays open after the panel closes; the next client that connects is warned of it, and
+  a script's or PyPTS's parting `close_all` closes it.
+- `opened` carries `signatures` since 2026-12-02: a client and a HAL of different versions
+  across that change refuse each other's `opened` (`missing field(s)`, a protocol error); the
+  version comparison warns first (D48).
 - Every driver runs on the HAL server's Python: a vendor library that needs another interpreter
   (for example a 32-bit DLL) is not supported.

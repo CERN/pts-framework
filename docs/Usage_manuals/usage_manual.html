@@ -652,6 +652,26 @@ def read_kernel():
       waits for it to finish before it exits. <code>python -m pyhal --bench FILE
       --window</code> starts a HAL that opens this window itself and closes it when the HAL
       stops.</li>
+  <li><strong>Device panels</strong>: in the HAL monitor, double-click a device (or select it
+      and press <em>Open device panel</em>) to open its panel, one window per device. The panel
+      opens the device and lists every operation its driver offers, each with its signature,
+      its description, one field per parameter, a <em>Call</em> button and the result. Type
+      text for <code>str</code>, a number for <code>int</code> / <code>float</code>,
+      <code>true</code> / <code>false</code> for <code>bool</code>, and a Python literal for
+      anything else (<code>None</code>, <code>[1, 2]</code>, <code>{'a': 1}</code>); leave a
+      field empty to use the driver's default. It works for any driver, with nothing written
+      for the panel. <em>Close device</em> closes the device (its teardown runs, so a supply's
+      outputs go off); closing the panel leaves the device open. <strong>A panel's call is not
+      checked against a running test</strong>: calling an operation of a device a PyPTS run is
+      using interleaves with the test.</li>
+  <li><strong>The bench demo</strong>: <code>resources/recipes/HAL_recipes/bench_demo.yml</code>
+      runs in PyPTS, and <code>python resources/recipes/HAL_recipes/bench_demo_standalone.py
+      [--bench FILE] [--window]</code> runs the same test functions from a plain script, no
+      PyPTS, through <code>with pyhal.connect(bench):</code>. They use a simulated power supply
+      (<code>psu1</code>, <code>pyhal.drivers.simulated.SimulatedPsu</code>), a simulated
+      multimeter (<code>dmm1</code>, <code>pyhal.drivers.simulated.SimulatedDmm</code>) and the
+      weather station (<code>meteo_Meyrin</code>, needs internet); the <code>bench.ini</code>
+      sections are in the recipe's header.</li>
   <li><strong>The HAL with its window, from a checkout</strong>: <code>python run_hal.py</code>
       (no arguments), on PyPTS's own <code>bench.ini</code> (created from the template when it
       is missing). With no HAL running it starts one in the background with its window

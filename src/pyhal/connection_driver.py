@@ -50,7 +50,13 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, TextIO, cast
 
-from pyhal.base_driver import LIFECYCLE_METHODS, BaseDriver, DriverError, operations_of
+from pyhal.base_driver import (
+    LIFECYCLE_METHODS,
+    BaseDriver,
+    DriverError,
+    describe_operations,
+    operations_of,
+)
 from pyhal.device_types import DEVICE_TYPE_NAMES
 
 log = logging.getLogger(__name__)
@@ -87,7 +93,8 @@ TRACE_MAX_CHARS = 300
 DRIVER_FILE_MODULE_PREFIX = "pyhal_driver_file_"
 
 # What the driver process sends back. The first item of every message is its kind.
-#: ("hello", device_type, operations) - once, first: the driver is built.
+#: ("hello", device_type, operations, signatures) - once, first: the driver is built.
+#: `signatures` is describe_operations() of the driver class (base_driver.py).
 HELLO = "hello"
 #: ("fatal", reason) - instead of hello: the driver could not be built.
 FATAL = "fatal"
@@ -132,6 +139,8 @@ class ConnectionDriver:
         #: The driver's device type and operations, as its hello said. Empty until _open().
         self._device_type = ""
         self._operations: tuple[str, ...] = ()
+        #: What its hello said of each operation (describe_operations()). Empty until _open().
+        self._signatures: tuple[dict[str, Any], ...] = ()
         self._driver_path = driver_path
         self._driver_module = driver_module_name(driver_path)
         self._settings = dict(settings)
@@ -321,6 +330,7 @@ class ConnectionDriver:
             )
         self._device_type = str(message[1])
         self._operations = tuple(message[2])
+        self._signatures = tuple(message[3])
         log.debug(
             "Device '%s' is a %s with operations %s.",
             self._name,
@@ -704,7 +714,8 @@ def driver_process_main(conn: PipeEnd, driver_path: str, log_level: int) -> None
         return
 
     operations = operations_of(driver_class)
-    channel.send((HELLO, driver_class.DEVICE_TYPE, operations))
+    signatures = describe_operations(driver_class)
+    channel.send((HELLO, driver_class.DEVICE_TYPE, operations, signatures))
     # True while a teardown call is the driver's last lifecycle call: the
     # finally below must not run teardown() a second time.
     torn_down = False

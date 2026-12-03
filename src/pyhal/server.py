@@ -607,8 +607,8 @@ class HalServer:
         try:
             match request:
                 case messages.Open(device=name):
-                    device_type, operations = self._devices.open(name)
-                    return messages.Opened(name, device_type, operations)
+                    device_type, operations, signatures = self._devices.open(name)
+                    return messages.Opened(name, device_type, operations, signatures)
                 case messages.Call(device=name, operation=operation, args=args, kwargs=kwargs):
                     value = self._devices.call(name, operation, args, kwargs)
                     return messages.Result(value)

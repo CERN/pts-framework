@@ -33,6 +33,11 @@ stop runs on a worker `threading.Thread`, and the worker reports back through a 
   killed without one.
 - **A poll that raises** (the link returns None for every failure it knows) still ends with
   `polled(None)`; the first such failure is logged at WARNING, the next ones at DEBUG.
+- **Device panels** (device_panel.py; user decision 2026-12-02): double-click a device, or
+  select it and press *Open device panel*, and its panel opens - one window per device, kept in
+  `panels`; asking again for an open one brings it to the front. A panel is a window of its
+  own with this window as its parent: closing the monitor closes its panels. Closing a panel
+  leaves its device open.
 
 `confirm()` and `warn()` are the module's two dialogs, so a test can answer them.
 """
@@ -68,6 +73,7 @@ from PySide6.QtWidgets import (
 from pyhal import client
 from pyhal.client import DEFAULT_PORT
 from pyhal.hal_log import TRACE
+from pyhal.monitor.device_panel import DevicePanel
 from pyhal.monitor.link import MonitorLink
 from pyhal.protocol import messages
 
@@ -174,6 +180,8 @@ class MonitorWindow(QMainWindow):
         #: The running action's worker and title; None when none runs.
         self._action_thread: threading.Thread | None = None
         self._action_title = ""
+        #: The device panels by device name; a closed one is replaced when asked for again.
+        self.panels: dict[str, DevicePanel] = {}
         # Owned by the poll worker (and, after it, by the closing worker).
         self._tail: client.LogTail | None = None
         self._tail_key: tuple[int, str] | None = None
@@ -221,7 +229,11 @@ class MonitorWindow(QMainWindow):
         self.devices_table = QTableWidget(0, 4)
         self.devices_table.setHorizontalHeaderLabels(["Device", "Type", "State", "Last error"])
         self.devices_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.devices_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.devices_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.devices_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.devices_table.cellDoubleClicked.connect(self._device_double_clicked)
+        self.devices_table.itemSelectionChanged.connect(self._update_buttons)
+        self.devices_table.setToolTip("Double-click a device to open its panel.")
         self.devices_table.verticalHeader().setVisible(False)
         # Name, type and state as wide as their text; the last error takes the rest.
         devices_header = self.devices_table.horizontalHeader()
@@ -235,6 +247,10 @@ class MonitorWindow(QMainWindow):
         self.close_all_button.clicked.connect(self._close_all_pressed)
         self.stop_button = QPushButton("Stop HAL")
         self.stop_button.clicked.connect(self._stop_pressed)
+        self.panel_button = QPushButton("Open device panel")
+        self.panel_button.setToolTip("Call the selected device's operations by hand.")
+        self.panel_button.clicked.connect(self._panel_pressed)
+        buttons.addWidget(self.panel_button)
         buttons.addWidget(self.close_all_button)
         buttons.addWidget(self.stop_button)
         buttons.addStretch(1)
@@ -477,6 +493,44 @@ class MonitorWindow(QMainWindow):
         idle = self._action is None
         self.close_all_button.setEnabled(idle and self._reachable)
         self.stop_button.setEnabled(idle and self._reachable)
+        selected = self._selected_device() != ""
+        self.panel_button.setEnabled(self._reachable and selected)
+
+    # --- device panels -------------------------------------------------------------
+
+    def open_panel(self, device: str) -> DevicePanel | None:
+        """
+        Show the panel of a device: the open one brought to the front, or a new one. None
+        while no HAL answers or the window is closed.
+        """
+        if self._closed or not self._reachable or not device:
+            return None
+        panel = self.panels.get(device)
+        if panel is None or panel.closed:
+            panel = DevicePanel(self.link, device, self)
+            self.panels[device] = panel
+        panel.show()
+        panel.raise_()
+        panel.activateWindow()
+        return panel
+
+    def _panel_pressed(self) -> None:
+        self.open_panel(self._selected_device())
+
+    def _device_double_clicked(self, row: int, _column: int) -> None:
+        item = self.devices_table.item(row, 0)
+        if item is not None:
+            self.open_panel(item.text())
+
+    def _selected_device(self) -> str:
+        """The name of the selected device; "" when none is."""
+        rows = self.devices_table.selectionModel().selectedRows()
+        if not rows:
+            return ""
+        item = self.devices_table.item(rows[0].row(), 0)
+        if item is None:
+            return ""
+        return item.text()
 
     # --- the log view --------------------------------------------------------------
 
@@ -515,6 +569,8 @@ class MonitorWindow(QMainWindow):
         if not self._closed:
             self._closed = True
             self._timer.stop()
+            for panel in self.panels.values():
+                panel.close()
             poll_thread = self._poll_thread
 
             def close_down() -> None:

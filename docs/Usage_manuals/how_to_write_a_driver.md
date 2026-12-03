@@ -138,7 +138,13 @@ def recover(self, config: dict[str, str]) -> None      # optional; default: tear
 7. The driver runs on the **HAL server's Python interpreter** - PyPTS's own, when PyPTS
    starts the HAL (≥ 3.11). A library that needs
    another interpreter (e.g. a 32-bit DLL) cannot be used.
-8. Calls are one at a time; a call longer than 30 s (`CALL_TIMEOUT_S`, the same for every
+8. **Annotate every operation and give it a docstring.** The HAL monitor's device panel is
+   built from them (`describe_operations()` in `base_driver.py`): the parameter annotations
+   (`channel: int`, `volts: float`, `timeout_s: float | None = None`) decide how a value typed
+   into the panel is read, defaults are shown as hints, and the docstring is the help text under
+   the operation. A method implementing a device-type verb inherits the device type's docstring
+   when it has none of its own.
+9. Calls are one at a time; a call longer than 30 s (`CALL_TIMEOUT_S`, the same for every
    device and not configurable) kills the driver process, and the HAL tears the device down at
    once on a fresh one. Set I/O timeouts in the driver shorter than that.
 

@@ -45,6 +45,7 @@ SEQUENCE_DEMO = DEMOS / "sequencestep_recipes" / "sequencestep_demo.yml"
 WAIT_DEMO = DEMOS / "waitstep_recipes" / "wait_recipe.yml"
 HAL_DEMO = DEMOS / "HAL_recipes" / "hal_demo.yml"
 METEO_DEMO = DEMOS / "HAL_recipes" / "meteo_demo.yml"
+BENCH_DEMO = DEMOS / "HAL_recipes" / "bench_demo.yml"
 STEPIMAGE_DEMO = DEMOS / "stepimage_recipes" / "stepimage_demo.yml"
 AUTOMATED_SHOWCASE = DEMOS / "showcase_recipes" / "showcase_automated.yml"
 FULL_SHOWCASE = DEMOS / "showcase_recipes" / "showcase_full.yml"
@@ -1700,6 +1701,24 @@ def test_the_hal_demo_recipe_parses():
     assert recipe.name == "HAL demo"
     names = [step.name for step in recipe.sequences["Main"].steps]
     assert names == ["Loopback echo", "Remote system name"]
+
+
+def test_the_bench_demo_recipe_parses():
+    """resources/recipes/HAL_recipes/bench_demo.yml: the simulated supply and meter and the
+    weather station; its test functions also run standalone (bench_demo_standalone.py)."""
+    recipe = Recipe.from_file(str(BENCH_DEMO))
+
+    assert recipe.name == "Bench demo"
+    names = [step.name for step in recipe.sequences["Main"].steps]
+    assert names == [
+        "Supply identity",
+        "Supply power up",
+        "Supply current limit",
+        "Supply power down",
+        "Meter DC volts",
+        "Meter AC waveform",
+        "Weather at CERN",
+    ]
 
 
 # --------------------------------------------------------------------------

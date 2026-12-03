@@ -77,7 +77,12 @@ def _samples() -> list[Any]:
         messages.Status(),
         messages.Beat(),
         messages.Hello(1, None, "1.0", "bench", "abc", "log.txt", ["d"], 2),
-        messages.Opened("d", "type", ["op"]),
+        messages.Opened(
+            "d",
+            "type",
+            ["op"],
+            [{"name": "op", "doc": "", "returns": "", "parameters": []}],
+        ),
         messages.Result({"a": [1, None]}),
         messages.Recovered("d"),
         messages.DeviceInfo("d", "type", ["op"], True),
@@ -149,7 +154,15 @@ def test_decode_refuses_wrong_field_types() -> None:
         (b'{"kind":"open","device":5}\n', CLIENT_KINDS),
         (b'{"kind":5,"device":"d"}\n', CLIENT_KINDS),
         (hello % b"true", HAL_KINDS),
-        (b'{"kind":"opened","device":"d","device_type":"t","operations":[1]}\n', HAL_KINDS),
+        (
+            b'{"kind":"opened","device":"d","device_type":"t","operations":[1],"signatures":[]}\n',
+            HAL_KINDS,
+        ),
+        (b'{"kind":"opened","device":"d","device_type":"t","operations":[]}\n', HAL_KINDS),
+        (
+            b'{"kind":"opened","device":"d","device_type":"t","operations":[],"signatures":[1]}\n',
+            HAL_KINDS,
+        ),
     ]
     for line, table in cases:
         with pytest.raises(MalformedLine):

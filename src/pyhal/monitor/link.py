@@ -23,6 +23,13 @@ deadline (a close ladder can take about 50 s per device, D57); stop() sends `clo
 `shutdown`, as `python -m pyhal --stop` does. Call them from a worker thread, never from a GUI
 thread.
 
+**The device panel's requests** (open_device(), call(), close_device(); user decision
+2026-12-02) each use a short connection of their own too, and wait for the answer with no
+deadline. Such a connection sends a request other than `status`, so the HAL counts it as a
+client while it is connected. No check is made that another client (a PyPTS run) is using the
+device: a panel's call goes through whatever runs (user decision 2026-12-02). A device the
+panel opened stays open when the panel or the monitor closes (D36); close_device() closes it.
+
 **Locks.** One lock guards the kept connection and `hello`; status() holds it for its poll,
 close() and log_tail() take it briefly. The actions do not take it.
 """
@@ -32,7 +39,7 @@ import logging
 import socket
 import threading
 from collections.abc import Callable
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from pyhal import client
 from pyhal.base_driver import DriverError
@@ -121,6 +128,108 @@ class MonitorLink:
                 case _:
                     messages.unhandled(answer)
             return not_torn_down
+        finally:
+            _close_quietly(sock, stream)
+
+    def open_device(self, name: str) -> messages.Opened:
+        """
+        Open a device for its panel (or reuse it, when it is open already): its `opened`, with
+        the device type, the operations and their descriptions. Raises DriverError with the
+        HAL's text when the device cannot be opened or no HAL answers.
+        """
+        answer = self._device_request(messages.Open(name), "open")
+        match answer:
+            case messages.Opened():
+                return answer
+            case messages.Error(message=text):
+                raise DriverError(text)
+            case (
+                messages.Hello()
+                | messages.Result()
+                | messages.Recovered()
+                | messages.DeviceInfo()
+                | messages.Closed()
+                | messages.ClosedAll()
+                | messages.Bye()
+                | messages.StatusReport()
+            ):
+                raise DriverError(
+                    f"HAL protocol error: the answer to 'open' was '{messages.kind_of(answer)}'."
+                )
+            case _:
+                messages.unhandled(answer)
+
+    def call(self, name: str, operation: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
+        """
+        One operation of a device, as test code would call it; its return value. Waits as long
+        as the call takes (the HAL bounds it). Raises DriverError with the HAL's text: what
+        the driver raised, a call timeout, an argument the protocol cannot carry.
+        """
+        request = messages.Call(name, operation, list(args), dict(kwargs))
+        answer = self._device_request(request, operation)
+        match answer:
+            case messages.Result(value=value):
+                return value
+            case messages.Error(message=text):
+                raise DriverError(text)
+            case (
+                messages.Hello()
+                | messages.Opened()
+                | messages.Recovered()
+                | messages.DeviceInfo()
+                | messages.Closed()
+                | messages.ClosedAll()
+                | messages.Bye()
+                | messages.StatusReport()
+            ):
+                raise DriverError(
+                    f"HAL protocol error: the answer to '{operation}' was "
+                    f"'{messages.kind_of(answer)}'."
+                )
+            case _:
+                messages.unhandled(answer)
+
+    def close_device(self, name: str) -> None:
+        """
+        Close one device: its teardown runs (a PSU's outputs go off), also when another client
+        is using it - that client's next call opens it again. Raises DriverError.
+        """
+        answer = self._device_request(messages.Close(name), "close")
+        match answer:
+            case messages.Closed():
+                return
+            case messages.Error(message=text):
+                raise DriverError(text)
+            case (
+                messages.Hello()
+                | messages.Opened()
+                | messages.Result()
+                | messages.Recovered()
+                | messages.DeviceInfo()
+                | messages.ClosedAll()
+                | messages.Bye()
+                | messages.StatusReport()
+            ):
+                raise DriverError(
+                    f"HAL protocol error: the answer to 'close' was '{messages.kind_of(answer)}'."
+                )
+            case _:
+                messages.unhandled(answer)
+
+    def _device_request(self, request: messages.ClientToHal, what: str) -> messages.HalToClient:
+        """
+        One device request on a short connection of its own, its answer awaited with no
+        deadline (the HAL bounds a call). The connection closes after the answer and sends
+        nothing more, so the device stays as the answer left it (D36).
+        """
+        try:
+            codec.encode(request)
+        except ValueError as exc:
+            raise DriverError(f"The arguments of '{what}' cannot be sent: {exc}") from None
+        sock, stream, _hello = _connect(self.port)
+        try:
+            sock.settimeout(None)
+            return _exchange(sock, stream, request, self.port)
         finally:
             _close_quietly(sock, stream)
 

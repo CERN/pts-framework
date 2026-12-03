@@ -84,6 +84,9 @@ class Opened:
     device: str
     device_type: str
     operations: list[str]
+    #: One description per operation, in the order of `operations`: name, doc, returns,
+    #: parameters (base_driver.describe_operations()).
+    signatures: list[dict[str, Any]]
 
 
 @dataclass(frozen=True)

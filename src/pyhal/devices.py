@@ -46,13 +46,13 @@ class Devices:
 
     # --- what the request handlers call ------------------------------------------
 
-    def open(self, name: str) -> tuple[str, list[str]]:
+    def open(self, name: str) -> tuple[str, list[str], list[dict[str, Any]]]:
         """
-        The device's type and operations; opens the device on first use, or
-        reuses it. Raises DriverError.
+        The device's type, operations and their descriptions (describe_operations()); opens
+        the device on first use, or reuses it. Raises DriverError.
         """
         device = self._open_device(name)
-        return device._device_type, list(device._operations)
+        return device._device_type, list(device._operations), list(device._signatures)
 
     def call(self, name: str, operation: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
         """

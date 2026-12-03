@@ -35,6 +35,8 @@ def test_open_says_hello_and_connects(device):
     assert device._is_open()
     assert device._device_type == "Other"
     assert "echo" in device._operations
+    echo = [signature for signature in device._signatures if signature["name"] == "echo"]
+    assert echo[0]["parameters"][0]["name"] == "value"
     assert device.is_connected() is True
     assert device.settings() == {"mode": "test"}
 
@@ -44,6 +46,7 @@ def test_a_device_not_yet_open_has_no_type_or_operations():
     assert connection._is_open() is False
     assert connection._device_type == ""
     assert connection._operations == ()
+    assert connection._signatures == ()
 
 
 def test_operations_named_like_the_lifecycle_reach_the_driver():

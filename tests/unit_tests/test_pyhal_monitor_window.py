@@ -652,3 +652,112 @@ def test_without_exit_with_hal_another_pid_is_just_shown(make_window, qtbot, mon
     qtbot.wait(int(window_module.REFRESH_S * 2500))
     assert window.isVisible()
     assert window.state_label.text() == "running"
+
+
+# --- device panels ---------------------------------------------------------------------
+
+
+def _close_panel(panel) -> None:
+    panel.close()
+    assert panel.wait_for_workers(30), "a worker of the panel did not end"
+
+
+def test_the_panel_button_needs_a_selected_device(start_hal, make_window, qtbot):
+    hal = start_hal()
+    window = make_window(hal.port)
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    assert not window.panel_button.isEnabled()
+    window.devices_table.selectRow(0)
+    assert window.panel_button.isEnabled()
+    window.panel_button.click()
+    panel = window.panels["loop1"]
+    assert panel.isVisible()
+    _close_panel(panel)
+
+
+def test_a_panel_offers_every_operation_and_calls_it(start_hal, make_window, qtbot):
+    hal = start_hal()
+    window = make_window(hal.port)
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    panel = window.open_panel("loop1")
+    assert panel is not None
+    qtbot.waitUntil(lambda: "echo" in panel.boxes, timeout=WAIT_MS)
+    assert panel.type_label.text() == "(Other)"
+    other = Client(hal.port)
+    opened = other.request("open", device="loop1")
+    assert list(panel.boxes) == opened.operations
+    echo = panel.boxes["echo"]
+    assert echo.box.title() == "echo(value: Any) -> Any"
+    echo.fields["value"].setText("[1, 'two']")
+    echo.call_button.click()
+    qtbot.waitUntil(lambda: echo.result_view.toPlainText() == "[1, 'two']", timeout=WAIT_MS)
+    assert echo.state_label.text().startswith("returned at")
+    # The same panel again, not a second one.
+    assert window.open_panel("loop1") is panel
+    other.close()
+    _close_panel(panel)
+
+
+def test_a_panel_shows_the_drivers_error_and_refuses_bad_text(start_hal, make_window, qtbot):
+    hal = start_hal()
+    window = make_window(hal.port)
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    panel = window.open_panel("loop1")
+    qtbot.waitUntil(lambda: "fail" in panel.boxes, timeout=WAIT_MS)
+    fail = panel.boxes["fail"]
+    fail.call_button.click()
+    assert fail.result_view.toPlainText() == "Not called: 'message' needs a value."
+    fail.fields["message"].setText("boom")
+    fail.call_button.click()
+    qtbot.waitUntil(lambda: "RuntimeError: boom" in fail.result_view.toPlainText(), timeout=WAIT_MS)
+    assert fail.state_label.text().startswith("failed at")
+    _close_panel(panel)
+
+
+def test_a_panel_of_a_device_that_cannot_open_says_why(start_hal, make_window, qtbot):
+    hal = start_hal("[bad1]\ndriver = no.such.Driver\n")
+    window = make_window(hal.port)
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    panel = window.open_panel("bad1")
+    qtbot.waitUntil(lambda: "Could not open 'bad1'" in panel.status_label.text(), timeout=WAIT_MS)
+    assert panel.boxes == {}
+    assert panel.reopen_button.isEnabled()
+    _close_panel(panel)
+
+
+def test_closing_a_panel_leaves_the_device_open_and_close_device_closes_it(
+    start_hal, make_window, qtbot
+):
+    hal = start_hal()
+    window = make_window(hal.port)
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    panel = window.open_panel("loop1")
+    qtbot.waitUntil(lambda: _table(window)["loop1"][1] == "open", timeout=WAIT_MS)
+    panel.close_device()
+    qtbot.waitUntil(lambda: "is closed" in panel.status_label.text(), timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: _table(window)["loop1"][1] == "configured", timeout=WAIT_MS)
+    panel.open_device()
+    qtbot.waitUntil(lambda: _table(window)["loop1"][1] == "open", timeout=WAIT_MS)
+    _close_panel(panel)
+    assert panel.closed
+    qtbot.wait(int(window_module.REFRESH_S * 1500))
+    assert _table(window)["loop1"][1] == "open"
+    # A closed panel is replaced when asked for again.
+    second = window.open_panel("loop1")
+    assert second is not panel
+    _close_panel(second)
+
+
+def test_closing_the_monitor_closes_its_panels(start_hal, qtbot):
+    hal = start_hal()
+    window = MonitorWindow(hal.port)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    panel = window.open_panel("loop1")
+    qtbot.waitUntil(lambda: "echo" in panel.boxes, timeout=WAIT_MS)
+    window.close()
+    assert panel.closed
+    assert not panel.isVisible()
+    assert panel.wait_for_workers(30)
+    assert window.wait_for_workers(30)

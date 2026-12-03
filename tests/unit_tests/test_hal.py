@@ -8,6 +8,7 @@ test_hal_connection.py.
 
 import importlib
 import sys
+from typing import Any
 
 import pytest
 
@@ -21,7 +22,7 @@ from pyhal import (
     Other,
     Scope,
 )
-from pyhal.base_driver import LIFECYCLE_METHODS, operations_of
+from pyhal.base_driver import LIFECYCLE_METHODS, describe_operations, operations_of
 from pyhal.connection_driver import (
     DRIVER_FILE_MODULE_PREFIX,
     ERROR,
@@ -126,6 +127,103 @@ def test_device_type_verbs_are_abstract():
     assert operations_of(Other) == []
     with pytest.raises(TypeError):
         SSH()  # type: ignore[abstract]
+
+
+class _Described(PSU):
+    """A PSU with an operation of every kind of parameter."""
+
+    def connect(self, config):
+        pass
+
+    def teardown(self):
+        pass
+
+    def set_voltage(self, channel: int, volts: float) -> None:
+        pass
+
+    def set_current_limit(self, channel, amps):
+        """The driver's own words."""
+
+    def output_on(self, channel: int) -> None:
+        pass
+
+    def output_off(self, channel: int) -> None:
+        pass
+
+    def measure_voltage(self, channel: int) -> float:
+        return 0.0
+
+    def measure_current(self, channel: int) -> float:
+        return 0.0
+
+    def sweep(
+        self, start: float, stop: float = 5.0, *steps, settle_s: float | None = None, **extra
+    ):
+        """Sweep the output."""
+
+    @staticmethod
+    def static_one(value: dict[str, Any]) -> list[int]:
+        return []
+
+
+def _description(name):
+    return next(item for item in describe_operations(_Described) if item["name"] == name)
+
+
+def test_describe_operations_follows_operations_of():
+    names = [item["name"] for item in describe_operations(_Described)]
+    assert names == operations_of(_Described)
+
+
+def test_describe_operations_drops_self_and_reads_annotations():
+    described = _description("set_voltage")
+    assert described["returns"] == "None"
+    assert described["parameters"] == [
+        {
+            "name": "channel",
+            "kind": "positional_or_keyword",
+            "annotation": "int",
+            "default": None,
+            "required": True,
+        },
+        {
+            "name": "volts",
+            "kind": "positional_or_keyword",
+            "annotation": "float",
+            "default": None,
+            "required": True,
+        },
+    ]
+
+
+def test_describe_operations_takes_the_device_types_doc_when_the_driver_has_none():
+    assert _description("set_voltage")["doc"] == "Set the output voltage of a channel."
+    assert _description("set_current_limit")["doc"] == "The driver's own words."
+    assert _description("set_current_limit")["parameters"][1]["annotation"] == ""
+
+
+def test_describe_operations_gives_kinds_and_defaults_as_text():
+    parameters = _description("sweep")["parameters"]
+    assert [(item["name"], item["kind"]) for item in parameters] == [
+        ("start", "positional_or_keyword"),
+        ("stop", "positional_or_keyword"),
+        ("steps", "var_positional"),
+        ("settle_s", "keyword_only"),
+        ("extra", "var_keyword"),
+    ]
+    assert parameters[1]["default"] == "5.0"
+    assert parameters[1]["required"] is False
+    assert parameters[2]["required"] is False
+    assert parameters[3]["annotation"] == "float | None"
+    assert parameters[3]["default"] == "None"
+    assert parameters[4]["required"] is False
+
+
+def test_describe_operations_keeps_a_staticmethods_first_parameter():
+    described = _description("static_one")
+    assert [item["name"] for item in described["parameters"]] == ["value"]
+    assert described["parameters"][0]["annotation"] == "dict[str, Any]"
+    assert described["returns"] == "list[int]"
 
 
 def test_driver_error_is_an_exception():
