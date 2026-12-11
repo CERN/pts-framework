@@ -160,8 +160,10 @@ class MainWindow(QMainWindow):
         self.about_menu = menu_bar.addMenu("About")
         self.open_gitlab = QAction("Gitlab", self)
         self.open_wiki = QAction("Wiki", self)
+        self.open_documentation = QAction("Documentation", self)
         self.about_menu.addAction(self.open_gitlab)
         self.about_menu.addAction(self.open_wiki)
+        self.about_menu.addAction(self.open_documentation)
 
         self.new_recipe_action.triggered.connect(self.on_new_clicked)
         self.open_recipe_action.triggered.connect(self.on_open_clicked)
@@ -170,6 +172,7 @@ class MainWindow(QMainWindow):
         self.toggle_dark_action.triggered.connect(self._toggle_dark)
         self.open_wiki.triggered.connect(self.on_open_wiki_clicked)
         self.open_gitlab.triggered.connect(self.on_open_gitlab_clicked)
+        self.open_documentation.triggered.connect(self.on_open_documentation_clicked)
 
     def _build_toolbar(self):
         self.toolbar = PtsToolBar(self)
@@ -396,6 +399,9 @@ class MainWindow(QMainWindow):
 
     def on_open_gitlab_clicked(self):
         webbrowser.open("https://gitlab.cern.ch/pts/framework/pypts")
+
+    def on_open_documentation_clicked(self):
+        webbrowser.open("https://cern.github.io/pts-framework/index.html")
 
     def on_new_clicked(self):
         previous_recipe = self.recipe_file
