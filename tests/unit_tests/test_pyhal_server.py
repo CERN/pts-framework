@@ -658,7 +658,7 @@ def test_the_log_file_records_device_lines(start_hal, tmp_path):
     path = hal_log.start_log_file(tmp_path / "logs", logging.INFO)
     try:
         assert path.parent == (tmp_path / "logs").resolve()
-        assert re.fullmatch(r"hal_\d{8}_\d{6}_" + str(os.getpid()) + r"\.log", path.name)
+        assert path.name == "hal.log"
         hal = start_hal()
         client = Client(hal.port)
         assert isinstance(client.request("open", device="loop1"), messages.Opened)
@@ -680,27 +680,84 @@ def test_the_default_log_dir_is_pyhals_own(monkeypatch, tmp_path):
     assert logging.getLevelName(hal_log.TRACE) == "TRACE"
 
 
-def test_two_log_files_started_in_one_second_do_not_collide(tmp_path, monkeypatch):
+def test_every_start_appends_to_one_file_after_its_marker(tmp_path, monkeypatch):
+    # User decision 2026-12-14: one hal.log per log folder, appended to by every HAL.
     monkeypatch.chdir(tmp_path)
-    # The same second for both starts, so the second name certainly collides with the first.
-    monkeypatch.setattr(hal_log.time, "strftime", lambda _format: "20260101_120000")
     root = logging.getLogger()
     level_before = root.level
     handlers_before = list(root.handlers)
     first = hal_log.start_log_file(tmp_path, logging.INFO)
-    second = hal_log.start_log_file(tmp_path, logging.DEBUG)
+    logging.getLogger("pyhal.test").info("from the first")
+    hal_log.stop_log_file(first)
+    # Started at WARNING: the marker is written all the same.
+    second = hal_log.start_log_file(tmp_path, logging.WARNING)
     try:
-        assert first != second
-        assert first.name.endswith(f"_{os.getpid()}.log")
-        assert second.name.endswith(f"_{os.getpid()}_2.log")
-        assert root.level == logging.DEBUG
+        assert second == first
+        assert root.level == logging.WARNING
+        logging.getLogger("pyhal.test").warning("from the second")
     finally:
-        # Stopped by the path as given, not resolved: each restores the level before it.
-        hal_log.stop_log_file(tmp_path / second.name)
-        assert root.level == logging.INFO
-        hal_log.stop_log_file(Path(first.name))
+        # Stopped by the path as given, not resolved.
+        hal_log.stop_log_file(Path(second.name))
     assert root.level == level_before
     assert root.handlers == handlers_before
+    messages_in_file = [line.split(";", 3)[3] for line in first.read_text("utf-8").splitlines()]
+    marker = hal_log.start_marker(os.getpid())
+    assert messages_in_file == [marker, "from the first", marker, "from the second"]
+
+
+def test_two_handlers_on_one_file_are_stopped_last_first(tmp_path):
+    root = logging.getLogger()
+    level_before = root.level
+    first = hal_log.start_log_file(tmp_path, logging.INFO)
+    second = hal_log.start_log_file(tmp_path, logging.DEBUG)
+    assert second == first
+    hal_log.stop_log_file(second)
+    assert root.level == logging.INFO
+    hal_log.stop_log_file(first)
+    assert root.level == level_before
+    assert first.resolve() not in hal_log._installed
+
+
+def test_a_full_log_is_rolled_to_a_dated_file_and_every_rolled_file_is_kept(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(hal_log, "LOG_ROLL_BYTES", 200)
+    monkeypatch.setattr(hal_log, "_roll_stamp", lambda: "20260101_120000")
+    path = hal_log.start_log_file(tmp_path, logging.INFO)
+    try:
+        for number in range(12):
+            logging.getLogger("pyhal.test").info("record %d %s", number, "x" * 40)
+    finally:
+        hal_log.stop_log_file(path)
+    rolled = sorted(p.name for p in tmp_path.glob("hal_*.log"))
+    # The same second each time: the names get _2, _3 ...; none is deleted.
+    assert rolled[0] == "hal_20260101_120000.log"
+    assert len(rolled) >= 3
+    assert "hal_20260101_120000_2.log" in rolled
+    files = [tmp_path / name for name in rolled] + [path]
+    for file in files:
+        assert file.stat().st_size < 200 + 200
+    text = "".join(file.read_text("utf-8") for file in files)
+    for number in range(12):
+        assert f"record {number} " in text
+
+
+def test_a_rename_that_fails_keeps_writing_the_same_file(tmp_path, monkeypatch):
+    # On Windows a reader holding hal.log open at that moment makes the rename fail.
+    monkeypatch.setattr(hal_log, "LOG_ROLL_BYTES", 100)
+
+    def refuse(_source, _target):
+        raise PermissionError("in use")
+
+    path = hal_log.start_log_file(tmp_path, logging.INFO)
+    try:
+        monkeypatch.setattr(hal_log.os, "rename", refuse)
+        logging.getLogger("pyhal.test").info("past the limit %s", "x" * 120)
+        logging.getLogger("pyhal.test").info("still written")
+    finally:
+        hal_log.stop_log_file(path)
+    assert not list(tmp_path.glob("hal_*.log"))
+    assert "still written" in path.read_text("utf-8")
 
 
 # --- what the HAL logs at INFO (user decision 2026-12-03) ----------------------------------

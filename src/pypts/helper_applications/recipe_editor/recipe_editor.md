@@ -53,7 +53,8 @@ editor or a text field, that widget's own undo and redo of the typing come first
 Three columns in a splitter (4 : 3 : 3); the left one is the step table, with
 "+ Add step" under it, over PROBLEMS (3 : 1). The table's Result column is hidden (`set_result_column_visible(False)`): before a
 run every result is "Pending", nothing an author needs. The toolbar has pypts' objectName (`PtsToolBar`) and 16 px icon-only buttons; the
-icons are SVG, drawn in the palette's toolbutton colour, with a disabled variant. *Add Step*
+icons are SVG, drawn in the palette's `toolbutton` colour (light) or `accent_text` (dark), with a
+disabled variant in `icon_disabled`. *Add Step*
 is the one button with words beside its icon: a bare "+" was not found. The same step-type
 menu is behind three buttons — the toolbar's, "+ Add step" under the table, "+ Add step after
 this" under the form (`form_add_button`) — and Edit → Add Step.
@@ -69,12 +70,15 @@ badge's `state` property.
 not on the window: a menu or a dialog is a window of its own and does not inherit a
 window's stylesheet. `editor_stylesheet()` also gives menus more room at the left
 (`QMenu::item` padding 18 px, the menu 6 px) than pypts' 14 px, which read as cramped. Status bar:
-`Status: …` and the faint pypts version, as pypts shows them.
+`Status: …` and the faint pypts version, as pypts shows them. Menus: File, Edit, View, and
+About with GitLab and Wiki links.
 
 ## One source of truth: the text in `RecipeModel`
 
-The YAML editor commits with `set_from_text()`; the form with `set_path()`; the toolbar with
-`add_step` / `remove_step` / `move_step` / `duplicate_step` / `add_sequence`. So there is one
+The YAML editor commits with `set_from_text()`; the form with `set_path()`; the toolbar, the
+Edit menu and the table's right-click menu with `add_step` / `remove_step` / `move_step` /
+`duplicate_step`; Edit → Add Sequence… (a name dialog, not on the toolbar) with
+`add_sequence`. So there is one
 undo history for all three, and ruamel keeps the file's comments through a form edit. On
 `model.changed` the window rewrites the YAML text if it differs, refreshes the form, and
 starts a 250 ms timer for `_refresh_view()`:
@@ -87,7 +91,8 @@ starts a 250 ms timer for `_refresh_view()`:
    `StepTableContent.show_sequence()`, the very call pypts makes on `RecipeLoaded`. The
    groups the author had unfolded stay unfolded (matched by name and the names of the
    groups above).
-3. **Map the rows** — `step_sources_from_text(text, base_dir)` gives each row's
+3. **Map the rows** — `step_sources_from_text(text, base_dir, label)` (the file's folder and
+   path, or the working directory and `<editor>` for an unsaved recipe) gives each row's
    `StepSource.origin`; `row_map.refs_for_rows()` makes them `StepRef`s, `all_refs()` lists
    every authored step for the cursor direction.
 
@@ -95,8 +100,9 @@ If the text cannot be shown as a tree (`RecipeModel` invalid), or pypts would re
 it (`verify_and_parse` returns no Recipe), the table keeps its last rows and is disabled;
 PROBLEMS says why. With no
 recipe at all (start-up), the table is grayed under "No recipe open: …" and Save is disabled;
-New, Open and closing ask nothing then — there is nothing to lose (`_may_discard()`).
-File → New starts from a recipe with one Wait step, so it loads from the first moment.
+New, Open and closing ask nothing then — there is nothing to lose (`_may_discard()`). With
+unsaved changes they ask Save / Discard / Cancel; Save saves first and goes on only if that
+worked. File → New starts from a recipe with one Wait step, so it loads from the first moment.
 
 ## Selection
 
@@ -138,10 +144,15 @@ The editor is set up like pypts, but apart from it: nothing done in the editor c
   the editor is its process's writer. `_send_setting()` writes through `save_setting()`
   (`set_parameter()`, one line in place) and hands the dialog a `ConfigParameterResult` on the
   next event-loop turn — the dialog sends every change before it waits for the first answer.
-  A discarded file saves nothing; the dialog says why.
+  A discarded file saves nothing; the dialog says why. Unlike pypts' launcher, the editor shows
+  no notice at start-up for a created or discarded file: `bootstrap()` only logs, and the
+  Settings dialog names the problem when opened. `main()` starts logging first and calls
+  `open_config()` after, so on a machine with no config.ini yet the editor's log goes to the
+  default reports folder (`rc_logging`'s fallback) and the bootstrap lines are logged directly.
 - **Recent recipes.** File → Open Recent shows the editor's own list and pypts', newest first,
   each file once (`merged_recents()`). Opening a file remembers it in the editor's list only
-  (`RecentRecipes(file_locations.editor_recent_recipes_path())`); Clear list, and a file that
+  (`RecentRecipes(file_locations.editor_recent_recipes_path())`), under the recipe's header
+  `name`, or the file name when it has none; Clear list, and a file that
   is gone, change only that list. pypts' list is read, never written.
 
 ## Drag and drop
@@ -169,7 +180,7 @@ selected, and `field_kind()` picks each field's widget from its annotation:
 | typed `None` (a refused key), a `Literal` tag, `SequenceSchema.steps` / `teardown_steps` | not shown |
 | `inputs` | rows: name · value / global · value or global_name |
 | `outputs` | rows: name · type (`output_types_for(steptype)` — a type the steptype refuses is left out, but one the recipe already names stays shown) · that type's own fields |
-| Indexed `template` | the same form, nested, for the template's type |
+| Indexed `template` | the same form, nested, for the template's type; a small YAML box when that type is unknown or is itself Indexed |
 | Indexed `parameter_sets` | a table: the template's inputs and outputs (and any key a set uses) as columns |
 | `dict` (header `globals`) | name · initial value rows |
 | `list` of names (`report_metadata`) | one comma-separated field |
@@ -177,7 +188,7 @@ selected, and `field_kind()` picks each field's widget from its annotation:
 
 The heading is `STEP_TYPE_NAMES[...]` and the `steptype` tag's description. Required fields
 come first, marked `*`; `description`, `image_path`, `graph`, `id`, `skip`, `continue_on_error` sit under
-**More**, open when one of them is set. Every label has an ⓘ: its tooltip, and the field's, is
+**More**, open when one of them is set, and kept open across rebuilds once the author opens it. Every label has an ⓘ: its tooltip, and the field's, is
 the schema description; the placeholder is the first example. A problem whose
 `ValidationIssue.document` / `.path` falls under a field outlines it (`problem` property,
 `editor_stylesheet()`) with the message beneath.
@@ -185,7 +196,9 @@ the schema description; the placeholder is the first example. A problem whose
 **Rebuild or refill.** The form is rebuilt only when its *shape* changes — another step, the
 type, the inputs' and outputs' names and kinds, the parameter sets' keys, the template's
 shape (`_step_shape()`); otherwise every field is refilled from the model, and a field is only
-rewritten when the model's text differs and it does not have the focus. Replaced content is
+rewritten when the model's text differs. The inputs and outputs rows (`_set_if_changed()`) and
+the YAML box also skip a field that has the focus; a plain text field and the `globals` rows do
+not (they commit on `editingFinished`). Replaced content is
 deleted later (`takeWidget()` + `deleteLater()`): a field commits from inside its own signal,
 the Creator's rule (`recipe_creator.md`, The window). **A widget is put into the form before it
 is shown or hidden:** `setVisible(True)` on one with no parent yet makes it a window of its own —
@@ -234,3 +247,6 @@ open or save are logged.
   session); the gesture itself is tried by hand.
 - A form field shows the value, not where a global comes from; global names are not checked
   against `globals` (the verificator does not either).
+- Leftovers of the removed Cards view in `schema_form.py`: the `SchemaForm(fit_content=...)`
+  parameter (a form sized to its card) and the no-op `set_refs()`. Nothing passes or calls them
+  for a purpose any more; they are dead code to remove.

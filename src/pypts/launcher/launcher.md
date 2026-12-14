@@ -22,6 +22,12 @@ Either way `restart_pypts()` replays the same command line: for the `pypts` comm
   heartbeat link to CORE (`from_logger`, `LoggerToCore`, kept on the `Engine`) — the three
   that cross a process boundary. Passes them into child processes as constructor arguments:
   `logger_main(..., from_logger)` sends on it, `core_main(..., from_logger)` watches it.
+- **Logging set-up** — `start_engine()` decides the run log's path once, starts the Logger
+  with console echo **off** in every mode (the CLI and headless modes print their own
+  console output), calls `init_logging()`, then `config.replay_bootstrap_log()` and
+  `log_run_log_header(mode, log_file_path)`, the run log's first lines. The level is
+  `--log-level` if given, else `[logging] level`; a configured name it does not know falls
+  back to the default level with a WARNING.
 - **Config bootstrap** — runs `ConfigHandler.bootstrap()` before spawning anything.
   Shows a notice when the config was created (information) or discarded (warning): a popup in GUI mode — falling back to a
   console banner when the message box cannot open — and a console banner in every other
@@ -37,8 +43,14 @@ Either way `restart_pypts()` replays the same command line: for the `pypts` comm
   `ShutdownRequested(immediate=True)` to CORE: the crash close, since whatever CORE is still
   doing has lost its frontend (GUI crashed or killed, Ctrl+C in the launcher's console). After
   an orderly close every module has already stopped and the request changes nothing. Then it
-  joins up to `CORE_SHUTDOWN_TIMEOUT_S` (30.0 s) and terminates a CORE still alive.
+  joins up to `CORE_SHUTDOWN_TIMEOUT_S` (30.0 s) and terminates a CORE still alive, with a
+  WARNING. `stop_engine()` then logs that PyPTS has finished, sends `StopLogger`, joins the
+  Logger up to `LOGGER_SHUTDOWN_TIMEOUT_S` and terminates it if it is still alive.
 
+- **PySide6 check** — in GUI mode, before anything is created, `main()` imports
+  `pypts.hmi.gui.gui`; if that raises `ImportError` it prints why on stderr (suggesting
+  `--mode cli`) and exits 1. The launcher itself never imports Qt otherwise (`run_gui()`
+  imports `gui_main` inside the function).
 - **One GUI per user** — in GUI mode, after the PySide6 check and before `start_engine()`,
   `main()` calls `pypts.hmi.gui.single_instance.show_running_instance()`. A PyPTS GUI already
   running for this user is asked to bring its window forward, the launcher prints
@@ -52,9 +64,14 @@ starts exactly what `python -m pypts` starts:
 
 | Function | Does |
 |----------|------|
-| `start_engine(mode, log_level_name)` | pins spawn, bootstraps config, starts the Logger, `init_logging()`, starts CORE; returns an `Engine` (the processes and both HMI links). Stops what it started if it fails. `mode` is `gui` / `cli` / `api` / `headless`. |
-| `run_gui(engine, recipe_path, start, sequence_name)` | spawns the GUI process and joins it. The last three are for `pypts.api.open_gui()`. Returns True if the GUI exited with `RESTART_EXIT_CODE`; `main()` acts on it, the API ignores it. |
-| `stop_engine(engine)` | `stop_core()`, then `StopLogger` and the Logger join. |
+| `start_engine(mode, log_level_name=None)` | pins spawn, bootstraps config, starts the Logger, `init_logging()`, starts CORE; returns an `Engine`. Stops what it started if it fails once the Logger is up. `mode` is `gui` / `cli` / `api` / `headless`. |
+| `run_gui(engine, recipe_path=None, start=False, sequence_name=None)` | spawns the GUI process and joins it. The last three are for `pypts.api.open_gui()`. Returns True if the GUI exited with `RESTART_EXIT_CODE`; `main()` acts on it, the API ignores it. |
+| `stop_engine(engine)` | `stop_core()`, then `StopLogger` and the Logger join (terminated after `LOGGER_SHUTDOWN_TIMEOUT_S`). |
+
+`Engine` (a dataclass) is one running session without its frontend: `mode`, `log_queue`,
+`log_level`, `log_file_path`, `logger_process`, `logger_control` (the Logger queue as
+`QueueWrapper[LoggerControl]`), `from_logger`, `to_core` and `to_hmi` (the two HMI links), and
+`core_process` (None until CORE is started).
 
 ## Process topology
 
@@ -82,8 +99,10 @@ launcher (main process)
 
 ## Arguments
 
-`--mode gui|cli|headless`, `--log-level`, and for headless mode only `--recipe` (required)
-and `--sequence`. The parser is `ArgumentParser`,
+`--mode gui|cli|headless` (default `gui`), `--log-level TRACE|DEBUG|INFO|WARNING|ERROR|CRITICAL`
+(overrides `[logging] level` for this start), and for headless mode only `--recipe`
+(required) and `--sequence` (default: the recipe's main sequence). `--recipe` or `--sequence`
+with any other mode is a usage error. The parser is `ArgumentParser`,
 which exits with `USAGE_EXIT_CODE` (3) on a bad command line instead of argparse's 2, because
 headless mode uses 2 for a run that ended in ERROR/STOP.
 
@@ -97,7 +116,8 @@ shutting down the ordinary way and exiting with `RESTART_EXIT_CODE` (75, in
 
 `run_gui()` returns True for that exit code. `main()` logs "pypts is restarting.", lets
 `stop_engine()` finish - CORE, the Logger, the run log all closed - and only then calls
-`restart_pypts()`: `subprocess.call([sys.executable, *sys.orig_argv[1:]])`, the same command
+`restart_pypts()` (which prints, not logs, that it restarts — the Logger has stopped):
+`subprocess.call([sys.executable, *sys.orig_argv[1:]])`, the same command
 line in a fresh process, so everything read once at start (the log level, the window, the
 logging set-up) is read again from the file. A HAL the old CORE started was sent `shutdown` by its close, so the new CORE starts a
 fresh one, which reads `bench.ini` again; a HAL that was already running is kept. It **waits** for the new pypts and exits with its code, because a console window that was

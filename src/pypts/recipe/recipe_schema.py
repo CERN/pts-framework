@@ -39,8 +39,8 @@ from pypts.step.sequence_step import REFUSED_KEYS as SEQUENCE_STEP_REFUSED_KEYS
 HEADER_REQUIRED: tuple[str, ...] = ("name", "version")
 
 #: Header fields that hold one value - a name, a version, a sentence - and so
-#: may not be written as a list or a mapping. `globals` is the one header
-#: field that must be a mapping; `report_metadata` is checked by the parser.
+#: may not be written as a list or a mapping. Not read anywhere: HeaderSchema
+#: enforces this (and checks `report_metadata`) on its own (recipe.md, Known gaps).
 HEADER_SINGLE_VALUE: tuple[str, ...] = ("name", "version", "description", "main_sequence")
 
 #: The globals the Report stamps on every row of report.csv and in the

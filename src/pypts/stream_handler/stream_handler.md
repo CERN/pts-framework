@@ -24,13 +24,16 @@ step's `graph:` from these files, at `stream_csv_path(RunStarted.run_dir, graph)
 - `register_stream(name, unit=None) -> Stream` — what test code calls; works on the active
   session, raises `StreamError` when none is active.
 - `Stream.push(x, y)` — two numbers are one row; two sequences of equal length are many rows
-  (`ValueError` when the lengths differ). Thread-safe; each push is flushed, so a reader sees it at once.
+  (`ValueError` when the lengths differ; a number with a sequence raises `TypeError`).
+  Thread-safe; each push is flushed, so a reader sees it at once.
 - `Stream.close()`, `Stream.closed`, `Stream.name`, `Stream.path`, `Stream.unit`.
 - `StreamSession(folder)` — one per run, a context manager that makes itself the active
   session. `register()`, `begin_pass()`, `has_stream()`, `records_streams` (folder is not
   None), `close()`.
   `has_stream(name)` compares file-safe names (the rule `stream_csv_path` uses), so
-  after `register("ch 1")` `has_stream("ch_1")` is True - the same name the GUI reads.
+  after `register("ch 1")` `has_stream("ch_1")` is True - the same name the GUI reads. The
+  Sequencer calls it when a step that ran finishes, to warn about a `graph:` no stream feeds
+  (only when `records_streams`; `sequencer/sequencer.md`).
 - A script outside PyPTS uses it the same way: `with StreamSession(folder): ...`.
 
 ## Lifetime rules
@@ -41,7 +44,8 @@ step's `graph:` from these files, at `stream_csv_path(RunStarted.run_dir, graph)
 - Leaving the `with` block closes every stream of the session. A handle that outlives its
   session drops pushes (one DEBUG line per stream) and never writes into the next run.
 - `close()` marks the session closed; a `register()` after that returns a `Stream` that writes
-  nothing (path None, one DEBUG line), so no handle is opened that nobody would close.
+  nothing (path None, one DEBUG line per such registration), so no handle is opened that
+  nobody would close.
 - Registering a name again opens a new `Stream` on the same file, which appends; the header is
   written only when the file is new or empty.
 - **Passes** (an engineering run, `sequencer/sequencer.md`): the Sequencer calls `begin_pass()`
@@ -70,3 +74,6 @@ through `logging.getLogger(__name__)` (precedent: `pyhal/drivers/loopback.py`); 
 ## Known gaps
 
 - CSV is the only storage; TDMS / HDF5 are not implemented.
+- A retest starts afresh by the *raw* name, while the file is named by the *safe* name:
+  `"ch 1"` in one pass and `"ch_1"` in a later one share a file, but the second appends to it
+  and leaves the earlier handle open, so the earlier pass's samples stay.

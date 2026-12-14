@@ -536,8 +536,12 @@ class LogTail:
     joined by "\n".
 
     start() notes the file's size: only what is written after it is passed - or, with
-    `from_start=True` (the HAL monitor), nothing is skipped and the file is passed from its
-    first record. With `with_clock=True` the sink is called `sink(levelno, message, clock)`,
+    `last_lines=N` (the HAL monitor), the file is passed from the start of its N-th line from
+    the end, found by reading the file backwards (offset_of_last_lines()), so a file of any
+    size is opened at the same cost; a continuation line before the first whole record there
+    is dropped. `on_caught_up()`, when given, is called once on the tail's thread, after the
+    first poll that finds nothing new: what the file held at start() has all been passed.
+    With `with_clock=True` the sink is called `sink(levelno, message, clock)`,
     `clock` the record's own time of day as the HAL wrote it (`HH:MM:SS`). The thread
     `HAL log tail` reads every LOG_TAIL_POLL_S. A line counts once its `\n` is written. The
     thread holds the last record back until the next record's header or a quiet poll shows it
@@ -558,12 +562,15 @@ class LogTail:
         path: str,
         sink: Callable[..., None],
         *,
-        from_start: bool = False,
+        last_lines: int | None = None,
         with_clock: bool = False,
+        on_caught_up: Callable[[], None] | None = None,
     ) -> None:
         self._path = path
         self._sink = sink
-        self._from_start = from_start
+        self._last_lines = last_lines
+        self._on_caught_up = on_caught_up
+        self._caught_up = False
         self._with_clock = with_clock
         #: The time of day of the record being read (`HH:MM:SS`), for `with_clock`.
         self._clock = ""
@@ -581,13 +588,16 @@ class LogTail:
         self._complained_sink = False
 
     def start(self) -> None:
-        """Note the file's size (unless `from_start`) and start the thread."""
+        """Note where reading starts (the file's end, or `last_lines` before it) and start the
+        thread."""
         self._offset = 0
-        if not self._from_start:
-            try:
+        try:
+            if self._last_lines is None:
                 self._offset = os.path.getsize(self._path)
-            except OSError:
-                self._offset = 0
+            else:
+                self._offset = offset_of_last_lines(self._path, self._last_lines)
+        except OSError:
+            self._offset = 0
         thread = threading.Thread(target=self._run, name="HAL log tail", daemon=True)
         self._thread = thread
         thread.start()
@@ -614,6 +624,9 @@ class LogTail:
                 if not self._read_new():
                     # Nothing new since the last poll: the held record is whole.
                     self._flush()
+                    if not self._caught_up:
+                        self._caught_up = True
+                        self._tell_caught_up()
 
     def _read_new(self) -> bool:
         """Read the new bytes and pass the records they finish; whether there were any."""
@@ -676,6 +689,58 @@ class LogTail:
             if not self._complained_sink:
                 self._complained_sink = True
                 log.debug("The HAL log sink raised: %r; the tail goes on.", exc)
+
+
+    def _tell_caught_up(self) -> None:
+        callback = self._on_caught_up
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception as exc:  # noqa: BLE001 - a callback must not kill the tail
+            log.debug("The HAL log tail's caught-up callback raised: %r", exc)
+
+
+#: How much offset_of_last_lines() reads per step, backwards from the end.
+LOG_TAIL_BLOCK_BYTES = 64 * 1024
+
+
+def offset_of_last_lines(path: str, count: int) -> int:
+    """
+    The byte offset in the file `path` where its last `count` lines begin (0 when it has no
+    more than `count`), found by reading backwards from the end in LOG_TAIL_BLOCK_BYTES steps:
+    the cost depends on `count`, not on the file's size. A last line without its newline yet
+    counts as a line. Raises OSError when the file cannot be read.
+    """
+    if count <= 0:
+        return os.path.getsize(path)
+    with open(path, "rb") as file:
+        end = file.seek(0, os.SEEK_END)
+        position = end
+        # Newlines seen so far; the one ending the file's last line does not start a line.
+        seen = 0
+        ends_with_newline = False
+        if end > 0:
+            file.seek(end - 1)
+            ends_with_newline = file.read(1) == b"\n"
+        if ends_with_newline:
+            wanted = count + 1
+        else:
+            wanted = count
+        while position > 0:
+            step = min(LOG_TAIL_BLOCK_BYTES, position)
+            position = position - step
+            file.seek(position)
+            block = file.read(step)
+            index = len(block)
+            while True:
+                index = block.rfind(b"\n", 0, index)
+                if index < 0:
+                    break
+                seen = seen + 1
+                if seen == wanted:
+                    return position + index + 1
+    return 0
 
 
 class Device:

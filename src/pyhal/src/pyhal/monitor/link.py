@@ -252,17 +252,29 @@ class MonitorLink:
         with self._lock:
             self._drop()
 
-    def log_tail(self, sink: Callable[[int, str, str], None]) -> client.LogTail | None:
+    def log_tail(
+        self,
+        sink: Callable[[int, str, str], None],
+        last_lines: int,
+        on_caught_up: Callable[[], None] | None = None,
+    ) -> client.LogTail | None:
         """
         A started client.LogTail on the log file the last `hello` names, passing every record
-        from the file's first to sink(level, message, clock), `clock` the record's own time of
-        day; None before any `hello`, or when it names no log. The caller stops it.
+        from the file's last `last_lines` lines on to sink(level, message, clock), `clock` the
+        record's own time of day, and calling `on_caught_up()` once those are all passed; None
+        before any `hello`, or when it names no log. The caller stops it.
         """
         with self._lock:
             hello = self.hello
         if hello is None or not hello.log:
             return None
-        tail = client.LogTail(hello.log, sink, from_start=True, with_clock=True)
+        tail = client.LogTail(
+            hello.log,
+            sink,
+            last_lines=last_lines,
+            with_clock=True,
+            on_caught_up=on_caught_up,
+        )
         tail.start()
         return tail
 

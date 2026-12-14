@@ -27,8 +27,9 @@ from pathlib import Path
 
 from pypts.config_handler import file_locations, template_writer
 
-#: The root logger, the way `config_handler.py` logs. Not `pypts.logger.log`:
-#: that module imports the message layer, which this package must not depend on.
+#: The root logger - the same object as `pypts.logger.log.log`, which
+#: `config_handler.py` imports; taken from `logging` here, so this module does not
+#: import the logger package.
 log = logging.getLogger()
 
 #: Name of the template shipped inside this package: what a new bench.ini starts

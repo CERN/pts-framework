@@ -67,8 +67,10 @@ and DONE when the step has no judging entry; `pass` and `global` never touch it.
 
 Errors: a step failure must become a StepResult with ResultType.ERROR and
 the traceback, never a silent continue - `run()` is the one place that
-catches broadly, because turning the exception into data is its job. Only
-ERROR stops a sequence; a FAIL (a failed measurement) never halts anything.
+catches broadly, because turning the exception into data is its job. By
+default neither an ERROR nor a FAIL stops a sequence: it is recorded and the
+next step runs. A step marked `continue_on_error: false` ends the run when it
+comes back ERROR or FAIL (Step.run_steps()).
 
 Which of the old engine's ten types are being ported, which are dropped, and
 what each port still needs is the catalogue in step.md beside this file - read
@@ -77,8 +79,8 @@ interactive types (UserInteraction, UserWrite, UserLoading) and Sequence are
 ported; PythonModuleStep's read_attribute/write_attribute and
 UserRunMethodStep are dropped; IndexedStep came back as `Indexed`, expanded at load
 time rather than looped at run time; and the SSH pair leaves the step layer to
-become part of the framework. The continue_on_error policy (F8:
-three disagreeing sources of truth in the old engine) is to be resolved in
-recipe parsing, defaulting to True. Every old type's YAML is documented in
+become part of the framework. continue_on_error (F8: three disagreeing
+sources of truth in the old engine) is a field of each step and nowhere else,
+default True. Every old type's YAML is documented in
 section 10 of docs/Usage_manuals/recipe_guide.html.
 """

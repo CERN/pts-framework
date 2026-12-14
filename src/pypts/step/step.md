@@ -154,13 +154,17 @@ question on screen would hang for the whole 300 s timeout: `should_stop` is only
 waits of its own would cancel its own request on the first empty turn.
 
 **Not answering is an ERROR.** One rule, no special cases: the timeout ran out, the
-operator pressed Cancel, or the run was stopped. The exception text distinguishes them
-because that is worth reading; the verdict does not change. `Step.run_steps` carries on to
+operator pressed Cancel, or the run was stopped. `ask_or_raise()` raises
+`runtime.PromptUnanswered` (it belongs to the `ask` seam, not to one type); its text says
+whether the run was stopped, and otherwise names Cancel and timeout together - `ask` returns
+None for both and cannot tell them apart. The verdict does not change. `Step.run_steps` carries on to
 the next step (§3.1), so one unanswered question does not throw the rest of the sequence
 away.
 
 **The step refuses `options: []` at load time**, rather than letting it fail quietly: with
-no buttons the operator cannot answer, so the step could only ever time out.
+no buttons the operator cannot answer, so the step could only ever time out. Options that
+are not text are turned into text by the constructor (`options: [1, 2]` works), so the
+answer compares with what the recipe wrote.
 
 **A missing `image_path` is not refused** (changed 2026-10-12). The picture rule is every
 step's now (§3.8): the recipe parser warns at load, the request carries the path anyway —
@@ -228,8 +232,8 @@ meant the engine itself believed every unit under test has a serial number and w
 and fetched it. Asking is the recipe's job; the framework supplies the prompt and the
 global scope. What is left of the coupling is one recipe-header field —
 `report_metadata`, defaulting to `("serial_number",)` — which names the globals the
-Report stamps on every row of `report.csv`, shows in `report.html`'s header, appends
-to the run folder's name and puts in the GUI's top bar. The convention itself lives in
+Report stamps on every row of the CSV, shows in the HTML report's header and puts in the
+GUI's top bar; the first one's value names the report files (`report/report.md`). The convention itself lives in
 `docs/Usage_manuals/recipe_guide.html` §3: a step named `get_serial_number` writing the
 `serial_number` global.
 
@@ -261,13 +265,14 @@ The answer is that the path *is* the response. The step sends one
 `UserPathResponse(request_id, path)` back; `path` is None when the operator declined.
 No button value exists to compete with it, as with `UserWrite` (§2.4).
 
-**`select` is `file` or `folder`**, default `file`, lowercased like a steptype or an
+**`select` is `file` or `folder`** (`SELECT_FILE`, `SELECT_FOLDER`, `SELECT_VALUES` in
+`user_loading_step.py`), default `file`, lowercased like a steptype or an
 outputs `type` — `select: Folder` works, and the message always carries the lowercase
 word. Anything else is a `ValueError` from the constructor, which the parser turns into a
 `RecipeError` naming the sequence and the step, so a typo is refused at load time.
 Deliberately **no** file filter, start folder or "must exist" option.
 
-**The answer is checked again on the engine side.** The frontend is expected to offer OK
+**The answer is checked again on the engine side** (`UserLoadingStep.check_answer()`). The frontend is expected to offer OK
 only for an existing path of the right kind, but the step does not trust that: an empty
 answer, a path that does not exist, a folder where a file was asked for or a file where a
 folder was asked for is an ERROR whose text names the path. What the step returns — and
@@ -333,7 +338,9 @@ This section is the design record and says how the engine does it. `sequence_ste
 (`recipe_schema.UNNAMED_STEP_TYPES` exempts it from the common requirement); it also refuses
 `inputs` (a called sequence shares the run's globals — §3.5), `outputs` (its verdict is its
 steps') and `id` (every call gets ids of its own). `sequence_step.REFUSED_KEYS` holds those
-sentences; `recipe_schema.SequenceStepSchema` refuses the keys with them. An `Indexed` step whose `template` is a Sequence step is
+sentences; `recipe_schema.SequenceStepSchema` refuses the keys with them.
+`is_sequence_step(step_data)` (the steptype against `SEQUENCE_STEPTYPE`, case-insensitive) is
+how the parser and `recipe/step_source.py` recognise a call mapping. An `Indexed` step whose `template` is a Sequence step is
 refused too: a sequence is a group, `Indexed` parametrizes one step, and the two do not mix.
 An `Indexed` step *inside* a called sequence is expanded as usual.
 
@@ -347,7 +354,8 @@ one sequence many times one after another is not recursion. There is no `repeat`
 
 **At run time it is an ordinary step.** `SequenceStep` sets `contains_steps = True` and
 replaces three things (§4): `_step()` runs its copy through `run_sequence()`, `_verdict()`
-returns the worst of everything it ran — teardown included, the rule a sequence already
+returns the worst of everything it ran (`StepResult.evaluate_multiple_step_results()`: the
+highest `ResultType`, SKIP for an empty list) — teardown included, the rule a sequence already
 aggregates by — and names each failing step inside for the FAIL reason, and
 `_skip_contents()` settles its rows when the run never reaches it. `run()` copies
 `child_results` to `StepResult.subresults`, which is its one writer. So a call has a real row:
@@ -409,7 +417,7 @@ parameter set, and everything downstream deals with plain steps:
   set entries are merged over it, key by key.
 - Generated steps are named after their parameters — `Add numbers [a=2, b=3]` — so a
   failed row explains itself without opening the recipe. A set with no `inputs` falls back
-  to `Add numbers 1/10`.
+  to `Add numbers 1/10`. The base name is the wrapper's `step_name`, else the template's.
 - Each generated step gets **its own UUID**, so the step table pre-fills with N rows, the
   CSV gets N rows, and **no new message type was needed** — nothing in the message layer,
   the Sequencer or either frontend knows the steptype exists.
@@ -417,9 +425,11 @@ parameter set, and everything downstream deals with plain steps:
   `Indexed` step itself (they would apply to nothing, or to N steps at once), an `Indexed`
   step as its own `template`, a `template` carrying an `id`, an empty `parameter_sets`, a
   set with neither `inputs` nor `expect`, and an unknown key in a set.
-  `skip: true` on it skips every generated step.
-- The wrapper's `description`, `image_path` and `graph` go on every generated step, unless the
-  `template` states its own (`indexed_step._build_one()`).
+- The wrapper's `description`, `image_path`, `graph`, `skip` and `continue_on_error` go on
+  every generated step, unless the `template` states its own (`indexed_step._build_one()`) —
+  so `skip: true` on the wrapper skips every generated step unless the template sets `skip`.
+- `is_indexed_step(step_data)` recognises the mapping (against `INDEXED_STEPTYPE`);
+  `TEMPLATE_KEY` and `SETS_KEY` name its two keys.
 
 **The cost, and it is the real one:** N is fixed when the recipe loads. "Run once per
 device the previous step found" is not expressible and would need a runtime construct.
@@ -503,7 +513,9 @@ not details:
   `SequenceFinished` would never fire, `RunFinished` would carry no outcomes at all, and
   every later step would be abandoned without even the `SKIP` row the rule below promises it.
   A declared output the step did not return names itself rather than surfacing as
-  `KeyError: 'voltage'`, and the `StepResult` keeps the outputs the step *had* produced -
+  `KeyError: 'voltage'` - for the output types that read a value (`READS_A_VALUE`:
+  `passfail`, `equals`, `range`, `global`); a `pass` output may be declared without the step
+  returning it. The `StepResult` keeps the outputs the step *had* produced -
   judging can fail after the measurement was taken, and that measurement is what explains it.
 - **A failing `assert` in test code is this step's `FAIL`, not an `ERROR`** (2026-10-16).
   An assert is the author's own pass/fail check, so `AssertionError` gets an `except` of
@@ -556,21 +568,27 @@ not details:
   `(verdict, results)` like `run_sequence()`.
 - **A halt ends the whole run, at any depth.** Halting sets `runtime.halt_reason`, which every
   step list of the run checks beside the stop flag — so a halt inside a called sequence skips
-  the rest of that sequence *and* of every sequence around it (§2.8). Teardown lists never
-  look at it.
+  the rest of that sequence *and* of every sequence around it (§2.8). The halt is logged at
+  WARNING. Teardown lists never look at it.
 - **Ignored in teardown.** `run_sequence()` passes `run_to_end=True`, which disables both
   early exits: cleanup runs after an abort *and* after a halt, and one failing cleanup step
   does not skip the rest of the cleanup. That parameter replaced `honour_stop` — one name
   for one concept, rather than two booleans always set together.
 
 **A halt is not a Stop.** It deliberately never touches the Sequencer's `stop_requested`,
-so `Sequencer.run_body()`'s `if self.stop_requested: result = ResultType.STOP` does not fire
+so `Sequencer.run_pass()`'s `if self.stop_requested: result = ResultType.STOP` does not fire
 and `RunFinished` carries the real aggregate — `ERROR` or `FAIL`. Borrowing that flag would
 leave the operator unable to tell "I pressed Stop" from "a critical step failed".
 `test_a_step_that_halts_the_run_reports_error_not_stop` pins it.
 
 On an `Indexed` step the flag goes on the **wrapper**, where it carries to every generated
-row exactly as `skip` does (`indexed_step._build_one()`).
+row exactly as `skip` does - unless the template sets it (`indexed_step._build_one()`).
+
+**Counting verdicts.** `VERDICT_WORDS` maps each `ResultType` to the word a summary counts it
+under, in reading order; `count_verdicts()` counts a list of results (a result never set
+counts as ERROR) and `describe_counts()` writes them as `10 passed, 1 failed`, leaving out
+the zeros (`no steps` for none). The sequence lines here and the Sequencer's pass line and run
+summary all use the pair.
 
 ### 3.2 `critical` — dropped
 
@@ -794,6 +812,14 @@ Then document it in `docs/Usage_manuals/recipe_guide.html` §10 and update the t
 - YAML names **drop the `Step` suffix**: `Wait`, `PythonModule`.
 - They are **genuinely case-insensitive**. The old factory lower-cased eight names in a
   `match` and forgot the two SSH ones, so those only ever worked in exact CamelCase.
+
+---
+
+## 6. Known gaps
+
+- `StepResult.set_stop()` is never called: a stopped step is recorded `SKIP`, never `STOP`.
+  Dead code, kept until someone decides to remove it.
+- The `Wait` sleep does not honour a Stop (§2.1).
 
 ---
 

@@ -319,7 +319,13 @@ class ConfigHandler:
 
     @property
     def config_version(self) -> str:
-        """Structure version of the file on disk, as written (MAJOR.MINOR.PATCH)."""
+        """
+        Structure version of the configuration in force, as written (MAJOR.MINOR.PATCH).
+
+        That is the file's own version when it is LOADED or CREATED. While it is
+        DISCARDED the defaults are in force, so this is CONFIG_VERSION, not what
+        the discarded file declares (`bootstrap_problem` names a mismatch).
+        """
         return self._raw.get("meta", {}).get("config_version", "")
 
     # --- writing --------------------------------------------------------------

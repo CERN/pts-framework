@@ -14,7 +14,7 @@ re-reading the five modules.
 
 | File | Owns |
 |---|---|
-| `file_locations.py` | *Where* the files are. `platformdirs`, and the seam tests monkeypatch; `bench_file_path()` puts `bench.ini` beside `config.ini`. |
+| `file_locations.py` | *Where* the files are. `platformdirs`, and the seam tests monkeypatch: `config_dir()`, `config_file_path()`, `bench_file_path()` (`bench.ini` beside `config.ini`), `default_data_dir()` (read once, at creation, for `[paths]`), and the state paths `state_dir()`, `recent_recipes_path()`, `editor_recent_recipes_path()` (the recent-recipes lists of pypts and the Recipe Editor v2). |
 | `configuration_schema.py` | *What* the file contains: section → key → type, default, allowed values; `CONFIG_VERSION`. |
 | `config_template.ini` | The shipped defaults **and** the comments the user reads. |
 | `template_writer.py` | Writing the file without throwing the comments away: `render()` a new file from the template, `replace_value()` one value in an existing file. |
@@ -23,8 +23,12 @@ re-reading the five modules.
 | `bench_template.ini` | What a new `bench.ini` starts with: its comments, one demo device — `[meteo_Meyrin]`, the Open-Meteo weather station (`pyhal.drivers.weather.OpenMeteoDriver`), needing internet only when opened — and a commented `[ssh1]` example. `bench_config()` reads the written file back, so a created bench has that device at once. |
 
 `__init__.py` re-exports `ConfigHandler`, `BootstrapOutcome`, the five exception
-types, and the bench file's `BenchConfig`, `BenchOutcome` and `bench_config()`. Nothing else
-is public.
+types, and the bench file's `BenchConfig`, `BenchOutcome` and `bench_config()`. Three
+submodules are imported directly elsewhere and are public in practice: `file_locations`
+(GUI, Recipe Creator logging, Recipe Editor v2, `utilities/recent_recipes.py`, tests),
+`configuration_schema` (`SCHEMA`, `READ_ONLY_SECTIONS`, `TRUE_VALUES`, `Field` — CORE, the GUI,
+its Settings dialog, `gui_theme.py`, the editor's settings) and `bench_config` (`core/hal_link.py`).
+A change to their names is a change to those callers.
 
 ---
 
@@ -70,7 +74,7 @@ happen on every use and the full story on each would bury the log.
 ## Lifecycle
 
 ```
-launcher/startup.py
+launcher/startup.py start_engine()  # also reached by api/embedding.py (Pts, open_gui())
   ConfigHandler.bootstrap()          # may create; never modifies an existing file
       ├─ file missing → _build_from_defaults() → _write()          # outcome CREATED
       └─ file present → _load_or_discard()
@@ -102,9 +106,14 @@ That is exactly what lets a child process find the same file with nothing passed
 ```
 Windows   config  %LOCALAPPDATA%\pypts\config.ini
           data    %LOCALAPPDATA%\pypts\reports
+          state   %LOCALAPPDATA%\pypts\recent_recipes.json, recent_recipes_editor.json
 Linux     config  ~/.config/pypts/config.ini
           data    ~/.local/share/pypts/reports
+          state   ~/.local/state/pypts/recent_recipes.json, recent_recipes_editor.json
 ```
+
+*State* is what pypts keeps for its own convenience (the recent-recipes lists), not
+configuration; `file_locations.py` only names where it lives.
 
 `bench.ini` — the bench's device file (`bench_config.py`) — lives beside `config.ini` in the
 same config directory.
@@ -172,7 +181,8 @@ properties.
 
 `ConfigHandler().set_parameter(key, value)` re-reads the file, changes one line and writes it.
 A value is parsed against the schema *before* it reaches the file, so a bad value is refused
-here rather than at the next read, when the file is all there is. `ConfigHandler.restore_default()`
+here rather than at the next read, when the file is all there is. A key in a section the schema
+does not know has no type to check, so its text is written as given. `ConfigHandler.restore_default()`
 is a class method: it needs no read of the old file, so it rewrites a broken or missing one
 too. Who may call them is a rule, not a check (see *The three rules*).
 
@@ -310,15 +320,19 @@ Two file-format details worth knowing:
 
 | Caller | Uses |
 |---|---|
-| `launcher/startup.py` | `bootstrap()`, `bootstrap_outcome`/`bootstrap_problem` → `show_config_popup()` (popup/banner), `paths.reports_dir` (the session log), `logging.level` (overridden by `--log-level`), the `operating_system.*` line in the run log, `replay_bootstrap_log()`; `bench_config()` in `show_bench_notice()` — the discarded-bench notice |
+| `launcher/startup.py` | in `start_engine()`: `bootstrap()`, `bootstrap_outcome`/`bootstrap_problem` → `show_config_popup()` (popup/banner), `paths.reports_dir` (the session log), `logging.level` (overridden by `--log-level`), the `operating_system.*` line in the run log, `replay_bootstrap_log()`; `bench_config()` in `show_bench_notice()` — the discarded-bench notice |
+| `api/embedding.py` | nothing directly: `Pts` and `open_gui()` call `startup.start_engine()`, so the API bootstraps the configuration as the launcher does |
 | `report/report.py` | `ConfigHandler().get_parameter("paths.reports_dir")` unless a tmp path is injected |
 | `sequencer/sequencer.py` | `paths.reports_dir` (via `reports_dir_from_config()`), once per run, for the run folder |
 | `helper_applications/recipe_creator/rc_logging.py` | `paths.reports_dir` for the helper tools' log files, falling back to the default reports dir when there is no configuration to read |
 | `core/hal_link.py` | `bench_config()` in `HalLink.start()`: the bench's `path` is what the HAL connect is given; a DISCARDED `outcome` means no connect, and its `problem` is what `get_device()` raises |
-| `core/core.py` | `hal.show_window` in `Core.__init__` (`hal_show_window_from_config()`, `True` with no configuration to read), handed to the `HalLink`; carries out `SetConfigParameter` through `set_parameter()` and answers `ConfigParameterResult`; carries out `RestoreDefaultConfig` through `ConfigHandler.restore_default()` and answers `DefaultConfigRestored` |
-| `hmi/gui/gui.py` | `gui.theme` / `gui.window_mode` / `gui.window_width` / `gui.window_height` and the four `gui.log_show_*` when the window opens (template defaults if there is no config); `SetConfigParameter` for a `gui.log_show_*` on every log filter click; `RestoreDefaultConfig` for Restore default settings; `get_whole_config()` + `bootstrap_outcome` to fill the Settings dialog, read as it opens; `paths.reports_dir` for the report button |
-| `hmi/gui/gui_theme.py` | `configured_theme()` — `gui.theme`, or the template's `light` with no config; used by the Recipe Creator |
-| `helper_applications/recipe_editor/editor_settings.py` | `bootstrap()` in the editor's `main()` (`open_config()`); the `recipe_editor.*` keys when the window opens; `get_whole_config()` + `bootstrap_problem` for its Settings dialog; `set_parameter()` for a saved setting (`save_setting()`) |
+| `core/core.py` | `hal.show_window` in `Core.__init__` (`hal_show_window_from_config()`, `True` with no configuration to read), handed to the `HalLink`; carries out `SetConfigParameter` through `set_parameter()` and answers `ConfigParameterResult`, refusing a key in `READ_ONLY_SECTIONS`; carries out `RestoreDefaultConfig` through `ConfigHandler.restore_default()` and answers `DefaultConfigRestored` |
+| `hmi/gui/gui.py` | `gui.theme` / `gui.window_mode` / `gui.window_width` / `gui.window_height` and the four `gui.log_show_*` when the window opens (template defaults if there is no config); `SetConfigParameter` for a `gui.log_show_*` on every log filter click; `RestoreDefaultConfig` for Restore default settings; `get_whole_config()` + `bootstrap_outcome` to fill the Settings dialog, read as it opens; `paths.reports_dir` for the report button; `file_locations.config_file_path()` for the open-config action; `SCHEMA` for the defaults with no config, `TRUE_VALUES` to read a filter answer |
+| `hmi/gui/settings_dialog.py` | `SCHEMA`, `Field`, `TRUE_VALUES`, `READ_ONLY_SECTIONS` — what each key is and which are offered |
+| `hmi/gui/gui_theme.py` | `configured_theme()` — `gui.theme`, or the template's `light` (`SCHEMA`) with no config; used by the Recipe Creator |
+| `utilities/recent_recipes.py` | `file_locations.recent_recipes_path()` — pypts' recent-recipes list |
+| `helper_applications/recipe_editor/editor_settings.py` | `bootstrap()` in the editor's `main()` (`open_config()`); the `recipe_editor.*` keys when the window opens; `get_whole_config()` + `bootstrap_problem` for its Settings dialog; `set_parameter()` for a saved setting (`save_setting()`); `SCHEMA` for the defaults with no config |
+| `helper_applications/recipe_editor/editor_window.py` | `file_locations.editor_recent_recipes_path()` — the editor's own recent-recipes list |
 
 `local_storage.get_log_file_path()` no longer decides a location; it is given one.
 
@@ -363,7 +377,7 @@ of its own `tmp_path` file.
 `tests/unit_tests/test_config_handler.py` covers creation, reading, that every call reads
 afresh, the one-DEBUG-line read log, validation, unknown sections, the structure-version
 mismatch, the bootstrap-log narration, comment preservation, and the schema/template
-agreement.
+agreement. `tests/unit_tests/test_bench_config.py` covers `bench_config()`.
 
 ---
 
@@ -379,6 +393,9 @@ Roadmap §1.3 is the authority; the TODOs live there, not in code comments. In s
   v2 writes its own section. Two writers saving at nearly the same moment could lose one change.
 - **`dump()` has no framework caller** — API surface only the tests exercise.
   `restore_default()` is called by CORE for `RestoreDefaultConfig`.
+- **`config_version` is not the file's version while the file is DISCARDED.** The property
+  reads the values in force, which are then the defaults, so it returns `CONFIG_VERSION` and
+  not what the discarded file declares (for a version mismatch, `bootstrap_problem` names it).
 - **Device sections (in `bench.ini`) are untyped.** A wrong key in a device section is found
   only when the driver reads it (at the first `get_device()`), not at start-up.
 - **Nothing is masked.** `_note_active_configuration()`, `dump()`, `set_parameter()`'s INFO line

@@ -48,9 +48,13 @@ not the call chain. A method carries it only when a failure inside it has nowher
 | `poll_core()` | a failure in `inbox.receive()` itself is inside no message handler |
 | `handle_core_message()` | one bad message fails alone, without abandoning the rest of the batch |
 | `do_periodic_tasks()` | called straight from the loop body; heartbeats depend on it |
-| a thread entry point (`start()`, `Sequencer.execute_sequence()`) | there is no outer frame on that thread |
+| a thread entry point (`start()`, `Sequencer.execute_sequence()`, `Sequencer.end_open_run()`) | there is no outer frame on that thread |
 | `HmiClient.stop()` | a failure there would lose the `HmiStopped` goodbye |
-| the GUI's `poll_log()` and its operator-action Qt slots (12 methods in `gui.py`) | an exception escaping a Qt slot has nowhere else to be reported |
+| the GUI's `poll_log()` and its 14 operator-action Qt slots (15 methods in `gui.py`) | an exception escaping a Qt slot has nowhere else to be reported |
+
+`poll_core()` includes the API's (`api/embedding.py`). CORE carries none: it is the module
+errors are reported *to*, so it guards its own loop and logs the failure itself
+(`core/core.md` → *Error reporting*).
 
 Everything below those is **undecorated** and lets its failure unwind to one of them. Stacking
 them down a call chain does not add a net — only the innermost one ever fires — and it lets a
@@ -125,7 +129,8 @@ Small helpers shared across modules: `RESTART_EXIT_CODE` (75 - the GUI process's
 asking the launcher to start pypts again, see `launcher/launcher.md` → *Restart*; here because
 neither side may import the other), `ignore_keyboard_interrupt()`, `convert_string_to_int()`,
 and `describe_value()` / `describe_step_values()` - a step's text values as the CLI, headless
-mode and the step table's tooltip show them (`outputs: voltage = 12.1 (range 11 .. 13)`, M-3).
+mode, the GUI's run header and the step table's tooltip show them
+(`outputs: voltage = 12.1 (range 11 .. 13)`, M-3).
 
 ### `recent_recipes.py`
 
@@ -138,8 +143,10 @@ no Qt and no messages.
   Recipe Editor v2 keeps its own at `file_locations.editor_recent_recipes_path()`
   (`recent_recipes_editor.json`): it reads pypts' list and writes only its own.
 - **References, not copies**: each `RecentEntry(path, recipe_name, opened_at)` is a resolved
-  path; opening one re-reads the file from disk. At most `MAX_ENTRIES` (10), newest first.
-- `entries()`, `remember(path, name)` (called only after CORE answered `RecipeLoaded`),
+  path; opening one re-reads the file from disk. `file_name` is the menu's text (the full path
+  goes in the tooltip). At most `MAX_ENTRIES` (10), newest first.
+- `entries()`, `remember(path, name)` (the GUI calls it only after CORE answered
+  `RecipeLoaded`; the Recipe Editor v2, for its own list, once it has opened the file),
   `forget(path)` (a remembered file that is gone), `clear()`.
 - **Discarded, never repaired**: an unreadable file, or one whose `version` is not
   `STORE_VERSION` (1), is dropped for the run with a WARNING; one unusable entry costs only
@@ -151,6 +158,14 @@ no Qt and no messages.
   `hmi/`, `api/` or `launcher/`. They are infrastructure; they must not depend on business
   modules. What they do import today: `logger/log.py` (`error_handling`, `recent_recipes`),
   `messages/common_messages.py` (`error_handling`, `heartbeat_manager`) and
-  `config_handler/file_locations.py` (`recent_recipes`).
+  `config_handler/file_locations.py` (`recent_recipes`; importing it runs
+  `config_handler/__init__.py`, which loads `config_handler.py` and `bench_config.py` too).
 - `heartbeat_manager.py` imports nothing of pypts but `common_messages`.
 - `common.py` and `local_storage.py` import nothing of pypts.
+
+## Known gaps
+
+- `common.convert_string_to_int()` has no caller anywhere in `src/` - dead code.
+- `recent_recipes.py` needs only `file_locations`, but any import from `pypts.config_handler`
+  runs its `__init__.py`, which loads `config_handler.py` and `bench_config.py`: the real
+  dependency is the whole package. Narrowing it means a lighter `__init__.py`.

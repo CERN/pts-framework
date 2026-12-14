@@ -22,6 +22,7 @@ Try it by hand:
 - run_hal.py on your own bench.ini, and a PyPTS start that starts its own HAL (1.110)
 - HAL monitor on bench_all_families.ini: resize, double-click each box, pin the log (1.111)
 - View > HAL Monitor, with a HAL running and with none (1.113)
+- One HAL log: start a HAL twice, look at %LOCALAPPDATA%\pyhal\logs\hal.log; the HAL monitor opens at the running HAL's marker line (1.114)
 
 Known bugs and rough edges:
 - TRACE log writes Settings payloads in full, so a secret set through Settings lands in the run log; fix belongs in the message layer (design conversation) (1.54)
@@ -45,3 +46,20 @@ If wanted:
 - A countdown in the run header while a Wait step runs (needs the wait time in StepSummary) (1.62)
 - Change a step's type from the form; add, move and delete teardown steps from the toolbar (1.67)
 - Per-step running outside engineering mode, reusing the same open run (1.108)
+- Cap PyPTS session and run logs at 1 GB: at the cap the Logger ends the file with 'Log continues in <name>_part2.log' and carries on there (as an Unload does); hmi/gui/log_follower.py follows to the new file. Not a rename (the GUI holds the file open, Windows refuses) and not copy-and-truncate (a 1 GB copy can outlast HEARTBEAT_FATAL_S). Largest log seen so far: 3.7 MB at TRACE (2026-12-14) (1.114)
+
+From the documentation audit (2026-12-14; each is also a known gap in its module's context file):
+- recipe_schema._input_entry(): an inputs entry mapping ignores unknown keys ({type: global, global_name: x, foo: 1} loads); refuse them like everywhere else
+- stream_session.register(): a retest decides "fresh file" by the raw stream name, the file by the safe name; "ch 1" then "ch_1" appends to the old file
+- report.render_html(): takes metadata from rows[0], so an engineering preview can lack the board id; use self.metadata
+- html_report.py: fact-row-start has no CSS rule, so Finished only sits beside Started for an odd metadata count
+- headless_main(): Ctrl+C during engine start-up escapes without exit code 2
+- open_gui(): File > Restart and Restore default settings just close the window; honour the restart, or disable them under the API
+- ConfigHandler.config_version returns CONFIG_VERSION while the file is DISCARDED, not the file's own version
+- SetStdoutEnabled has no sender outside tests (log.set_stdout_logging_enabled); wire it to a frontend or remove both
+- test_no_colour_literal_lives_outside_the_palette does not scan hmi/gui/scaffold/
+- pyrade_xy_graph imports pandas, h5py, nptdms, none in pyproject.toml; harmless while only DataStore and ScopePlotWidget are used
+- pyrade_xy_graph licence: reuse.toml declares it CERN LGPL-2.1-or-later, upstream has no licence file; confirm upstream
+- config_handler/__init__.py imports the whole package, so recent_recipes.py loads it all just for file_locations
+- Dead code: utilities.common.convert_string_to_int, StepResult.set_stop, recipe_schema.HEADER_SINGLE_VALUE, Cards-view leftovers in recipe_editor/schema_form.py (fit_content, set_refs)
+- Stale config: [tool.ruff] exclude still lists src/pypts/old_code; empty untracked folder src/pypts/hmi/debug/

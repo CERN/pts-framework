@@ -629,8 +629,12 @@ def read_kernel():
       INFO). <code>python -m pyhal --close-all</code> tells the HAL on the port to close every
       device; <code>python -m pyhal --stop</code> does that and then stops it; neither starts a
       HAL, both wait for the answer and print <code>Every device was torn down.</code> or
-      <code>Not torn down: &lt;names&gt;</code>. The HAL's own log is one file per start,
-      <code>hal_&lt;date&gt;_&lt;time&gt;_&lt;pid&gt;.log</code>, in the log folder; what a
+      <code>Not torn down: &lt;names&gt;</code>. The HAL's own log is one file in the log folder,
+      <code>hal.log</code>, which every HAL started there appends to, each start beginning with
+      a line <code>===== HAL started, pid &lt;pid&gt; =====</code>; at 20 MB it is renamed
+      <code>hal_&lt;date&gt;_&lt;time&gt;.log</code> (kept, never deleted) and a new
+      <code>hal.log</code> begins. The HAL monitor's log shows the last 10,000 lines of
+      <code>hal.log</code>, opened at the running HAL's start line; what a
       started HAL printed to the console goes to <code>hal_startup.log</code> there. Exit codes:
       <code>0</code> done (with <code>--close-all</code> / <code>--stop</code>: every device was
       torn down); <code>1</code> serving: the bench file cannot be read, or the client modes: a

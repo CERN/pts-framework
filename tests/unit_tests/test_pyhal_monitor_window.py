@@ -16,9 +16,9 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
 
-from pyhal import connection_driver
+from pyhal import connection_driver, hal_log
 from pyhal.hal_log import TRACE
 from pyhal.monitor import __main__ as monitor_main
 from pyhal.monitor import log_section, style
@@ -498,6 +498,42 @@ def test_the_log_view_follows_a_new_hal(start_hal, make_window, qtbot, tmp_path)
     qtbot.waitUntil(
         lambda: "a line of the new HAL" in window.log_panel.toPlainText(), timeout=WAIT_MS
     )
+
+
+def test_the_log_view_opens_at_this_hals_start_marker(start_hal, make_window, qtbot, tmp_path):
+    # User decision 2026-12-14: hal.log holds earlier HALs too; the view shows them, scrolled
+    # to the first line of the HAL it follows (this process's pid: the HAL runs in it).
+    log_file = tmp_path / "hal.log"
+    with open(log_file, "w", encoding="utf-8") as handle:
+        _record(handle, "INFO", hal_log.start_marker(os.getpid() + 1))
+        for number in range(200):
+            _record(handle, "INFO", f"an earlier HAL's line {number}")
+        _record(handle, "INFO", hal_log.start_marker(os.getpid()))
+        for number in range(200):
+            _record(handle, "INFO", f"this HAL's line {number}")
+    hal = start_hal(log_path=str(log_file))
+    window = make_window(hal.port)
+    panel = window.log_panel
+    qtbot.waitUntil(lambda: "this HAL's line 199" in panel.toPlainText(), timeout=WAIT_MS)
+    marker = hal_log.start_marker(os.getpid())
+
+    def top_line() -> str:
+        return panel.cursorForPosition(QPoint(4, 4)).block().text()
+
+    qtbot.waitUntil(lambda: marker in top_line(), timeout=WAIT_MS)
+    assert "an earlier HAL's line 0" in panel.toPlainText()
+    # A new record scrolls to the end, as always.
+    with open(log_file, "a", encoding="utf-8") as handle:
+        _record(handle, "INFO", "a new line")
+    qtbot.waitUntil(lambda: "a new line" in panel.toPlainText(), timeout=WAIT_MS)
+    last_block = panel.document().blockCount() - 1
+
+    def bottom_block() -> int:
+        bottom = panel.viewport().height() - 4
+        return panel.cursorForPosition(QPoint(4, bottom)).block().blockNumber()
+
+    # The last line, or the empty one after its newline, is at the bottom of the view.
+    qtbot.waitUntil(lambda: bottom_block() >= last_block - 1, timeout=WAIT_MS)
 
 
 # --- the window never starts or stops a HAL on its own (user decision 2026-11-24) -----------

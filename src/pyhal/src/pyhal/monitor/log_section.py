@@ -19,7 +19,7 @@ on brings its lines back where they were.
 import logging
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextOption
+from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextDocument, QTextOption
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -165,6 +165,25 @@ class LogPanel(QPlainTextEdit):
         if group in self._hidden:
             return
         self._insert(line)
+        self.ensureCursorVisible()
+
+    def scroll_to_text(self, text: str) -> None:
+        """
+        Scroll so the last shown line holding `text` is the top line, or to the first shown
+        line when none holds it. The next line appended scrolls to the end again, as always
+        (_insert() writes at the end whatever the cursor).
+        """
+        end = self.textCursor()
+        end.movePosition(QTextCursor.MoveOperation.End)
+        found = self.document().find(text, end, QTextDocument.FindFlag.FindBackward)
+        bar = self.verticalScrollBar()
+        if found.isNull():
+            bar.setValue(bar.minimum())
+            return
+        # From the bottom, making the found line visible scrolls up until it is the top line.
+        found.clearSelection()
+        bar.setValue(bar.maximum())
+        self.setTextCursor(found)
         self.ensureCursorVisible()
 
     def clear(self) -> None:

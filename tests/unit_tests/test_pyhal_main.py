@@ -72,8 +72,7 @@ def test_a_bench_without_a_section_header_is_a_bench_error(tmp_path, capsys):
     try:
         code = pyhal_main.serve(bench, 0, tmp_path / "logs", logging.INFO, None)
     finally:
-        for path in (tmp_path / "logs").glob("hal_*.log"):
-            stop_log_file(path)
+        stop_log_file(tmp_path / "logs" / "hal.log")
     assert code == pyhal_main.EXIT_BAD_BENCH
     assert f"The bench file '{bench}' could not be read" in capsys.readouterr().err
 

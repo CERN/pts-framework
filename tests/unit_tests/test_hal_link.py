@@ -173,7 +173,7 @@ def test_it_connects_to_a_running_hal_and_relogs_its_lines(
     log_path = hal_log.start_log_file(tmp_path / "logs", logging.INFO)
     # In this process the HAL's log file is a handler on the root logger: keep the re-logged
     # lines out of it, or the tail would read them back (a real HAL is another process).
-    handler = hal_log._installed[log_path][0]
+    handler = hal_log._installed[log_path][-1][0]
     handler.addFilter(lambda record: not record.name.startswith("pypts"))
     try:
         hal = start_hal(log_path=str(log_path))

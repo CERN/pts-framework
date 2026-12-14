@@ -6,19 +6,23 @@
 CORE - the mediator, and the engine process.
 
 Every message in the framework except log records passes through here. CORE owns
-the links to the Sequencer and the Report, holds the link to the HMI that the
-launcher built, and is the only module that talks to more than one other.
+the links to the Sequencer and the Report, holds the link to the HMI and the
+Logger's heartbeat link that the launcher built, and is the only module that
+talks to more than one other.
 
 The Sequencer and the Report are **threads of this process**, not processes of
-their own. Only the HMI is still across a process boundary, so that the
-operator's window survives an engine crash. What that buys: the four engine
-links are plain `queue.Queue`, nothing on them is pickled, and the engine can
-hand the Sequencer a live object - a recipe, a device handle - the day the
-execution engine lands. What it costs is recorded in the roadmap: a fault in
-either thread now takes CORE down with it, and the run log identifies both of
-them as "Core", because the format names the process.
+their own. Of the modules CORE routes for, only the HMI is still across a
+process boundary, so that the operator's window survives an engine crash; the
+Logger is a process of its own too, and its heartbeat link (`from_logger`) is
+the other link that crosses one. What that buys: the four engine
+links are plain `queue.Queue`, nothing on them is pickled, and CORE hands the
+Sequencer a live object - the loaded Recipe, on each RunSequence. What it
+costs is recorded in the roadmap: a fault in either thread now takes CORE
+down with it, and the run log identifies both of them as "Core", because the
+format names the process.
 
-The three handlers below are the whole routing table. Each one ends in
+The three handlers below are the whole routing table; a fourth,
+handle_logger_message(), only feeds the Logger's heartbeat to the watchdog. Each one ends in
 unhandled(), so a message nobody thought about raises instead of being dropped.
 """
 
@@ -951,7 +955,7 @@ class Core:
         it waits three times as long before it believes itself.
 
         One warning per outage, not one per tick. The loop calling this turns
-        every 10 ms and a timed-out module stays timed out, so logging on every
+        every LOOP_SLEEP_S and a timed-out module stays timed out, so logging on every
         pass would bury the ModuleError explaining the crash under thousands of
         copies of the same sentence. note_heartbeat() clears the flag when the
         module answers again, so a second outage is reported afresh.

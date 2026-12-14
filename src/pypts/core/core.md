@@ -14,14 +14,15 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 `core_main()` is the Core process's entry point: it ignores
 Ctrl+C (`ignore_keyboard_interrupt()` — the launcher decides when pypts stops), routes log
 records to the Logger (`init_logging()`, the only call in this process — the threads inherit
-it), opens the configuration for writing and runs `Core(to_hmi, from_hmi,
-log_level=log_level).start()`. `Core.start()` starts the HAL link (*The HAL link*) before
-`start_submodules()`.
+it) and runs `Core(to_hmi, from_hmi, log_level=log_level, from_logger=from_logger).start()`.
+It reads no configuration itself; CORE opens a fresh `ConfigHandler()` wherever it needs one.
+`Core.start()` starts the HAL link (*The HAL link*) before `start_submodules()`.
 
 The Sequencer and the Report run as **daemon threads of this process**, started by
-`start_submodules()` and joined by `join_submodules()`; only the HMI is across a process
-boundary. CORE builds the four in-process links itself (plain `queue.Queue`, named from
-`messages/links.py`) and receives the HMI link from the launcher.
+`start_submodules()` and joined by `join_submodules()`. Across a process boundary are the
+HMI and the Logger. CORE builds the four in-process links itself (plain `queue.Queue`, named
+from `messages/links.py`) and receives the HMI link and the Logger's heartbeat link
+(`from_logger`) from the launcher.
 
 ## What it owns
 
@@ -29,7 +30,8 @@ boundary. CORE builds the four in-process links itself (plain `queue.Queue`, nam
   `handle_report_message`, one per link. Each ends with `unhandled()` so no message is
   silently dropped. `poll()` wraps each inbox: CORE cannot use `@catch_and_report_errors()`
   (it is the module errors are reported *to*), so a failure while handling a message is
-  logged and the rest of that batch stays queued for the next tick. The two periodic calls
+  logged at ERROR (details at DEBUG, naming the link) — not sent to the HMI as
+  `ModuleErrorReported` — and the rest of that batch stays queued for the next tick. The two periodic calls
   (`do_periodic_tasks()`, `check_stop_status()`) are guarded in `main_loop()` too, but a
   failure there is not carried past: it is reported through `report_own_error()` and starts
   the ordinary shutdown, because a broken periodic task repeats every tick. If it strikes
@@ -39,9 +41,10 @@ boundary. CORE builds the four in-process links itself (plain `queue.Queue`, nam
   *Routing table* below.
 - **Recipe loading** — `load_recipe()` handles `LoadRecipe` with `Recipe.from_file()`. On
   success CORE **keeps the `Recipe`** (`self.recipe`, the only copy) and sends the HMI
-  `RecipeLoaded`; the Sequencer is told nothing. Each entry of `recipe.load_notices` (a
-  version mismatch, missing pictures) is shown to the operator as a `ModuleError` (severity
-  ERROR) — the recipe still loads. On failure
+  `RecipeLoaded` (the recipe and its sequences are logged at INFO); the Sequencer is told
+  nothing. Each entry of `recipe.load_notices` (a version mismatch, missing pictures, a
+  `PythonModule` step whose test file or function was not found) is shown to the operator as a `ModuleError`
+  (severity ERROR, source `pypts.recipe.recipe_parser`) — the recipe still loads. On failure
   (`RecipeError`, or any other exception out of the parser) nothing is kept and the error
   goes out through `report_own_error()`.
 - **Recipe unloading** — `unload_recipe()` handles `UnloadRecipe`: it sets `self.recipe` to
@@ -83,7 +86,8 @@ boundary. CORE builds the four in-process links itself (plain `queue.Queue`, nam
     stays `running` for CORE's whole life. When the Logger is what went silent, the WARNING
     and the CRITICAL go into a queue nobody reads; the operator still gets the
     `ModuleErrorReported` (the GUI's status bar, until the window closes; the CLI's console).
-    A CORE built without `from_logger` (tests) does not watch the Logger. For modules still running: never heard from past `HEARTBEAT_TIMEOUT_S`
+    A CORE built without `from_logger` (tests) does not watch the Logger. A `Heartbeat`
+    whose `source` is not in `watched` is ignored (DEBUG). For modules still running: never heard from past `HEARTBEAT_TIMEOUT_S`
     → one DEBUG "has not started yet" (does not end the run; DEBUG because a slow GUI
     start is routine); silent past
     `HEARTBEAT_TIMEOUT_S` → one WARNING per outage, cleared when it answers again (INFO
@@ -110,8 +114,9 @@ boundary. CORE builds the four in-process links itself (plain `queue.Queue`, nam
     start) is joined for at most `FINISH_WAIT_S`, so it closes what it connected to before the
     process - and with it that daemon thread - ends.
   - *Crash* (`ShutdownRequested(immediate=True)` — the CLI's Ctrl+C, the launcher's
-    `stop_core()` — and the watchdog): `close_at_once()` closes the HAL link, then sends the
-    stop to every module still running, waits for nothing, and leaves; `join_submodules()` does
+    `stop_core()` — and the watchdog): `close_at_once()` closes the HAL link (which may wait
+    up to `CLOSE_WAIT_S` for a startup connect still running), then sends the stop to every
+    module still running, waits for no module, and leaves; `join_submodules()` does
     not join (the threads are daemons, a Sequencer thread may be stuck in a step). The HAL
     link's close runs on CORE's own thread, before the Stops (a send handed to a
     daemon thread could die unsent). Overtaking an orderly close, it stops whatever is left.

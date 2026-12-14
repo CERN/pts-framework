@@ -32,8 +32,8 @@ SKIP - see run_steps(). Per step and nowhere else: the old engine had three
 disagreeing sources of truth for it (F8), and its per-step `critical`
 override is dropped with them (step.md 3.2).
 
-Deliberately absent, recorded in the roadmap: the `method` input type
-(returns with PythonModuleStep).
+Deliberately absent: the `method` input type, dropped with UserRunMethodStep
+(step.md 2.6).
 """
 
 import time
@@ -360,8 +360,9 @@ class Step:
     One unit of work in a sequence.
 
     The constructor arguments are exactly the step's common YAML keys - a
-    recipe's step mapping is splatted into it by the registry, so an unknown
-    key is a TypeError at load time, not a surprise at run time.
+    recipe's step mapping is splatted into it by the registry. An unknown key
+    is refused by the step's Pydantic model (recipe_schema.py) before any
+    constructor sees it.
     """
 
     #: True for a step type that runs other steps - a Sequence step. The step

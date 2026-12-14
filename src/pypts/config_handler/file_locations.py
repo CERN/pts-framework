@@ -22,10 +22,10 @@ the conventional per-user locations instead:
 
     Windows   config  %LOCALAPPDATA%\\pypts\\config.ini
               bench   %LOCALAPPDATA%\\pypts\\bench.ini
-              data    %LOCALAPPDATA%\\pypts\\{logs,reports}
+              data    %LOCALAPPDATA%\\pypts\\reports
     Linux     config  ~/.config/pypts/config.ini
               bench   ~/.config/pypts/bench.ini
-              data    ~/.local/share/pypts/{logs,reports}
+              data    ~/.local/share/pypts/reports
               state   ~/.local/state/pypts/recent_recipes.json
                       ~/.local/state/pypts/recent_recipes_editor.json
 

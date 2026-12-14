@@ -43,9 +43,9 @@ as an empty namespace package - a checkout script puts `src/pyhal/src` on the pa
 | `bench.py` | `read_bench()` (the bench file's device sections, driver files anchored, and the SHA-256 of its bytes), `split_section()`, `anchor_driver_files()` |
 | `devices.py` | `Devices`: the HAL's open devices by name (`open`, `call`, `recover`, `info`, `close`, `close_all`, `open_names`, `snapshot`); owned by the server's one request thread, no lock; the D44 rescue |
 | `server.py` | `HalServer`: the TCP server, its four kinds of thread, the queue, the watchdog and the exit (*The HAL server*) |
-| `client.py` | `connect()`, `connect_only()`, `connect_pending()`, `note_unavailable()`, `start_hal()`, `HalClient`, `run_scope()`, `get_device()`, `recover_device()`, `device_info()`, `close_device()`, `Device` (the handle), `LogTail` (*The client*) |
+| `client.py` | `connect()`, `connect_only()`, `connect_pending()`, `note_unavailable()`, `start_hal()`, `HalClient`, `run_scope()`, `get_device()`, `recover_device()`, `device_info()`, `close_device()`, `Device` (the handle), `LogTail` and `offset_of_last_lines()` (*The client*) |
 | `protocol/values.py`, `protocol/messages.py`, `protocol/codec.py` | The three layers of the wire protocol (*The protocol*) |
-| `hal_log.py` | The HAL's own log file: `start_log_file()`, `stop_log_file()`, `default_log_dir()`, `LOG_FORMAT`, `RECORD_START`, `TRACE` (*Logs*) |
+| `hal_log.py` | The HAL's own log file `hal.log`, appended to and rolled over: `start_log_file()`, `stop_log_file()`, `start_marker()`, `default_log_dir()`, `LOG_FILE_NAME`, `LOG_ROLL_BYTES`, `LOG_FORMAT`, `RECORD_START`, `TRACE` (*Logs*) |
 | `__main__.py` | `python -m pyhal`: serve (with `--window`, its monitor window: `open_window()`, `close_window()`), `--close-all`, `--stop`; the exit handlers (`ExitHandlers`) |
 | `monitor/__init__.py` | Docstring only: the HAL monitor package. **The only place PySide6 is imported**; `pyhal` never imports `pyhal.monitor`, so `import pyhal` (every driver process runs it) stays light (*The monitor*) |
 | `monitor/link.py` | `MonitorLink`: the monitor's connections to the HAL, no Qt: `status()`, `open_all()`, `close_all()`, `stop()`, `close()`, `log_tail()`, and the device panel's `open_device()`, `call()`, `close_device()`; `POLL_TIMEOUT_S` |
@@ -248,7 +248,7 @@ text.
 One exchange, as it goes over the wire (each line is one message):
 
 ```
-HAL    -> {"kind":"hello","pid":4242,"nonce":null,"version":"0.1.0","bench":"C:\\bench\\bench.ini","bench_sha256":"...","log":"C:\\logs\\hal_20261123_101500_4242.log","open":[],"clients":0}
+HAL    -> {"kind":"hello","pid":4242,"nonce":null,"version":"0.1.0","bench":"C:\\bench\\bench.ini","bench_sha256":"...","log":"C:\\logs\\hal.log","open":[],"clients":0}
 client -> {"kind":"call","device":"loop1","operation":"echo","args":["hi",{"$float":"nan"}],"kwargs":{}}
 HAL    -> {"kind":"result","value":["hi",{"$float":"nan"}]}
 client -> {"kind":"close_all"}
@@ -374,10 +374,13 @@ is a WARNING: `The HAL server did not take the close_all; devices may still be o
 the port is not 29555). A HAL that answers `error` (it is shutting down) and a listener that is
 not a HAL stay DEBUG.
 
-**The log tail.** (`LogTail(path, sink, from_start=False, with_clock=False)`: the HAL monitor
-reads from the file's first record and has each record's own time passed as a third argument;
-a client's tail does neither.) `connect(log_sink=f)` starts a `LogTail` on the file `hello.log`
-names:
+**The log tail.** (`LogTail(path, sink, last_lines=None, with_clock=False,
+on_caught_up=None)`: the HAL monitor starts at the file's last `last_lines` lines, found by
+reading backwards from the end in `LOG_TAIL_BLOCK_BYTES` steps (`offset_of_last_lines()`, so
+the cost does not grow with the file), has each record's own time passed as a third argument,
+and is told once by `on_caught_up()`, on the tail's thread, when what the file held at start()
+has all been passed; a client's tail does none of these.) `connect(log_sink=f)` starts a
+`LogTail` on the file `hello.log` names:
 `HAL log tail` reads it every `LOG_TAIL_POLL_S` and calls `f(level, message)` for each record
 written after the connect. The sink must not call `drain()` or `stop()` and must not log
 into the HAL's own log file. A file that does not exist yet is tailed from its beginning once
@@ -544,11 +547,15 @@ bench alone. Closing the window during *Close all* or *Stop* hides it, but the p
 waits for that action to finish (it logs `Waiting for ... to finish before the monitor
 exits.`), so a Stop that was pressed always completes.
 
-**The log view** tails the HAL's log file (`LogTail`, *The client*) **from its first record**
-(`from_start=True`; user decision 2026-12-03), so the HAL's startup - its pid, version, port,
-bench and devices - is there when the window opens. The time in each line is the record's own,
-as the HAL wrote it (`with_clock=True`). When another HAL comes up (another pid or log file),
-the view is emptied and follows its new log file from its start.
+**The log view** tails the HAL's log file (`LogTail`, *The client*) from its last
+`MAX_REMEMBERED_LINES` lines (10,000, all the view keeps; `last_lines`), so earlier HALs'
+records in `hal.log` are there too, and opening the window costs the same however large the
+file is. Once those are passed (`on_caught_up` → the `log_caught_up` signal), the view is
+scrolled so this HAL's start marker (`start_marker(pid)`) is its top line
+(`LogPanel.scroll_to_text()`), or to its first line when the marker is not among the lines
+shown; the next record scrolls to the end, as always (user decision 2026-12-14). The time in
+each line is the record's own, as the HAL wrote it (`with_clock=True`). When another HAL comes
+up (another pid or log file), the view is emptied and follows its log file the same way.
 
 **`run_hal.py`** (`src/pyhal/run_hal.py`, beside the package's `src/`) takes `--bench FILE`;
 without it, it uses PyPTS's bench file and says so (user decisions 2026-12-03).
@@ -591,8 +598,21 @@ The HAL writes its own log file, because it outlives PyPTS: `hal_log.start_log_f
 level)` puts one handler on the root logger, flushed after every record, and sets the root
 level.
 
-- **Name:** `hal_<YYYYmmdd_HHMMSS>_<pid>.log`; a second file started in the same second gets
-  `_2`, `_3` ... before `.log` (the name is claimed by creating the file).
+- **Name:** `hal.log` (`LOG_FILE_NAME`), one per log folder, so one per machine: every HAL
+  started on the folder appends to it (user decision 2026-12-14; before, one file per start).
+  Its first record is the marker `===== HAL started, pid <pid> =====` (`start_marker(pid)`, at
+  INFO, written even when `--log-level` is higher), so a reader can find where a HAL's records
+  begin. In one process, start_log_file() twice on a folder puts two handlers on the file;
+  stop_log_file() takes off the last one started first.
+- **Rolling over:** once `hal.log` reaches `LOG_ROLL_BYTES` (20 MB, a size an editor opens in
+  about two seconds on a low-end PC), the next record renames it `hal_<YYYYmmdd_HHMMSS>.log`
+  (`_2`, `_3` ... within one second) and starts a new `hal.log` (`_RollingFileHandler`). The
+  rolled files are all kept: nothing deletes them. A rename that fails - on Windows, a reader
+  holding the file open at that moment - leaves the record in the same file and is tried again
+  at the next one. A tail that has read the old file follows the new one from its start (it
+  shrank); records written between the tail's last read and the rename are in the rolled file
+  only, so PyPTS's run log can miss those few lines once per 20 MB. The per-start files of
+  before (`hal_<date>_<time>_<pid>.log`) are left where they are.
 - **Folder:** `--log-dir`, else `default_log_dir()`: `%LOCALAPPDATA%\pyhal\logs` on Windows,
   `$XDG_STATE_HOME/pyhal/logs` or `~/.local/state/pyhal/logs` elsewhere. `hal_startup.log`
   (what a started HAL printed before and besides its log) is in the same folder, and so is

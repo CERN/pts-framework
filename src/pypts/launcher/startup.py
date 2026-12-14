@@ -14,8 +14,8 @@ The tree is four processes in GUI mode - launcher, Logger, CORE and the GUI - an
 three in CLI mode, where the CLI runs here in the launcher's own process. The
 Sequencer and the Report are not among them: they are threads inside CORE.
 
-It also builds the HMI <-> CORE links, the only pair that still crosses a
-process boundary and therefore the only pair whose messages are pickled.
+It also builds the links that cross a process boundary, and whose messages are
+therefore pickled: the HMI <-> CORE pair and the Logger's heartbeat to CORE.
 
 The engine half - configuration, Logger, CORE and the links - is start_engine()
 and stop_engine(), separate from main() so that pypts.api can start the very

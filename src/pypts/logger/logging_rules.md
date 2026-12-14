@@ -6,9 +6,9 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Logging — the convention
 
-The module context file for `src/pypts/logger/`. `log.py` says how the Logger *works* (one
-process, single writer, the shared queue, the control messages); this file says **what a log
-line is allowed to say and at which level**, for every module in the framework.
+The module context file for `src/pypts/logger/`. §10 says how the module *works* (one
+process, single writer, the shared queue, the control messages); the rest of this file says
+**what a log line is allowed to say and at which level**, for every module in the framework.
 
 It is the authority on wording. A line anywhere in `src/pypts/` that disagrees with this file
 is a defect in the line, not in the file. The roadmap stays the authority on status and plan
@@ -22,9 +22,10 @@ Agreed 2026-09-02; the sweep that applied it across the code is roadmap §1.35.
 
 **The GUI shows the operator everything at INFO and above.**
 
-`hmi/gui/log_tail.py` tails this run's log file into the LOG OUTPUT panel with
+`hmi/gui/log_tail.py` tails the log file into the LOG OUTPUT panel with
 `PANEL_LOG_LEVEL = logging.DEBUG`, and it drops every column except the level, the clock and
-the message. The panel hides DEBUG unless its DEBUG button is on (shipped off, `hmi/gui/gui.md`
+the message. `hmi/gui/log_follower.py` (`LogFollower`) decides which file: the session log,
+then each run's own log while the run lasts (§6.0a), then the session log again. The panel hides DEBUG unless its DEBUG button is on (shipped off, `hmi/gui/gui.md`
 §8a), so what the operator sees by default is INFO and above. So:
 
 - **INFO, WARNING, ERROR and CRITICAL are written for the technician.** All four. They are
@@ -100,7 +101,8 @@ exactly these spellings.
 
 `LOGGER` is in the list but its lifecycle lines do not appear in the run log: the Logger
 process is the file's only writer and does not log through the queue it reads. The launcher
-records the Logger's lifecycle from the outside, at DEBUG. Every diagnostic of its own goes to
+logs only its end, `Stopping the Logger.` at DEBUG; the Logger's start is not logged. Every
+diagnostic of its own goes to
 stderr, prefixed `[logger]` — the one place in the framework where a message bypasses all of
 this. The two failures the operator should know about are **also** written into the log, at
 ERROR, through `Logger.own_log` (the logger `pypts.logger.own`, whose one handler writes
@@ -138,9 +140,14 @@ which module came up when is developer detail.
 Accepted deviations, verified in the code: CORE has no `stop()` and never logs
 `CORE module stopping.`; the CLI has no event loop of its own, so it logs neither loop line
 nor `CLI module stopping.`; the frontends' shared `HmiClient.stop()` logs
-`The frontend is stopping.` at DEBUG (the GUI logs `GUI module stopping.` beside it); the GUI
-logs `GUI module starting.` in `GUI.__init__()`, having no `start()`; `Report.stop()` clears
-`running` one line before its `stopping` line; and `LAUNCHER` logs no lifecycle lines at all.
+`The frontend is stopping.` at DEBUG (the GUI logs `GUI module stopping.` beside it, in
+`on_stop()`); the GUI logs `GUI module starting.` in `GUI.__init__()`, having no `start()`;
+the GUI's Qt loop is `app.exec()`, outside its own code, so it logs `GUI entered its main
+event loop.` at the end of `__init__()`, before `app.exec()` runs, and `GUI left its main
+event loop.` and `GUI module stopped.` in `on_stop()`, before `QApplication.quit` ends the
+loop; CORE, the Sequencer and the Report log `left its main event loop.` as the last line
+inside their loop method rather than after it returns; `Report.stop()` clears `running` one
+line before its `stopping` line; and `LAUNCHER` logs no lifecycle lines at all.
 
 ---
 
@@ -156,6 +163,10 @@ still traceable at DEBUG without the operator's panel saying the same thing thre
 | shutdown: `Shutting down.`, `pypts is closing at once.` (CRITICAL with the bench warning when a run was open) | `core/core.py` | — |
 | shutdown: `Waiting for the running test to stop.` | `sequencer/sequencer.py` | — |
 | shutdown: `pypts is restarting.`, `PyPTS has finished.` | `launcher/startup.py` | — |
+| why the GUI restarts: `pypts is restarting at the operator's request.`, `pypts is restarting, so the default settings apply.` (`GUI.restart()`; the launcher's `pypts is restarting.` follows) | `gui` | — |
+| a second start of PyPTS: `PyPTS is already running: its window was brought to the front.` | `gui` | — |
+| a helper program started from the GUI: `The <title> was opened.` (Recipe Creator, Recipe Editor v2, HAL Monitor) | `gui` | — |
+| no bench file: `No bench file was found; one was created from the template at <path>.` | `config_handler/bench_config.py` | — |
 | recipe unloaded | `core/core.py` | `hmi_client`, `gui` |
 | the run log carrying on in a new file (an unload): `Run log continues in <file>`, the header again, `Run log continues from <file>` | `gui` | — |
 | a run logged in its own folder: `Run log of recipe '<name>', sequence '<name>'.` first in the run log; `The run's log is <path>` in the session log after it | `sequencer/sequencer.py` | — |
@@ -167,10 +178,10 @@ still traceable at DEBUG without the operator's panel saying the same thing thre
 | engineering mode switched on / off; it stays on while the run is open; the run ends before a recipe is opened or unloaded | `gui` | — |
 | operator prompted, operator answered | the `User*` step types | `core`, `hmi_client`, `gui` |
 | run folder, report generated | `report/report.py` | `core`, `hmi_client`, `gui`, `cli` |
-| operator housekeeping (clearing recents, a settings write, Restore default settings) | `gui`, `utilities`, `config_handler` | — |
+| operator housekeeping (clearing recents, a settings write, Restore default settings) | `gui`, `config_handler` | — |
 | status-bar text (`StatusChanged`) | nobody — it is a UI channel | `hmi_client` only |
 | the HAL server: `Started the HAL server.` / `Connected to the HAL server.` (INFO), `The HAL server could not be reached: <reason>` (WARNING); pid, port, bench path, window at DEBUG | `core/hal_link.py` | — |
-| a module lost / responding again | `core/core.py` (Sequencer, Report, HMI); `hmi/hmi_client.py` (CORE) | `core`, `hmi_client` (the raw liveness detail) |
+| a module lost / responding again | `core/core.py` (Sequencer, Report, HMI, Logger); `hmi/hmi_client.py` (CORE: lost only, it has no "responding again" line) | `core`, `hmi_client` (the raw liveness detail) |
 
 This is safe because **the GUI panel reads the log file, not the GUI process's own records**
 (`log_tail.py` explains why). A frontend that stops logging an event at INFO does not stop the
@@ -210,9 +221,11 @@ Notes on that shape:
 
 - **Every step gets a `started` line and a result line.** A step that takes thirty seconds
   must not leave the panel silent, and the operator counts progress off `n/total`.
-- **Durations** are measured in `Step.run()` and carried on `StepExecuted.duration_s`
-  (`StepOutcome` carries no duration field). The sequence duration is wall clock, measured
-  in `step.py`'s `run_sequence()`.
+- **Durations** on a step's result line are measured in `Step.run_steps()`, around the
+  whole `step.run()` call, and passed to `log_step_outcome()`. That is a separate timing
+  from `StepExecuted.duration_s`, measured inside `Step.run()` for the CSV (`StepOutcome`
+  carries no duration field), so the two can differ slightly. The sequence duration is wall
+  clock, measured in `step.py`'s `run_sequence()`.
 - **The run summary is three separate records**, not one multi-line record. Each then carries
   its own timestamp, and `log_tail` does not have to treat the second and third lines as
   traceback continuations.
@@ -353,7 +366,21 @@ INFO     The operator interface is responding again.
 ```
 
 Plain language, no mechanism, no numbers. The source, the age of the last beat and the timeout
-value go on the DEBUG line beside it.
+value go on the DEBUG line beside it. The HMI says the same of CORE, as
+`WARNING  The engine has stopped responding.`
+
+A module that stays silent past `HEARTBEAT_FATAL_S` ends the session, and that is said too:
+
+```
+CRITICAL A problem occurred in the operator interface: It stopped responding for 16 seconds, so pypts is closing.
+ERROR    The engine has stopped responding, so pypts is closing.
+```
+
+The first is CORE's (`Core.end_run_for_silent_module()`, through `handle_module_error()`,
+with the bench warning appended when a run is open); the second is the HMI's, when CORE is
+the one gone. **Deviation:** CORE's line carries a number, the seconds of silence, against the
+"no numbers" rule above. Its DEBUG lines (`Heartbeat fatal for module: <name>`, the silence
+and the limit) carry the rest.
 
 ---
 
@@ -399,3 +426,60 @@ a log line.
 Tests that assert on log text (`test_config_handler.py` does, in about twenty places) pin the
 wording of the lines they cover. Changing one of those lines means changing its test in the
 same commit — which is the intended friction.
+
+---
+
+## 10. The module itself
+
+One process, the **Logger**, holds the only open handle of the log file and is its single
+writer. Every other process and thread puts `logging.LogRecord`s on one shared queue (a
+`QueueHandler` on the root logger); the Logger drains it.
+
+| File | Holds |
+|---|---|
+| `levels.py` | `TRACE = 5`, registered with `logging.addLevelName()` on import. Imports nothing of pypts, because `messages/queue_wrapper.py` needs the level and cannot import `log.py` |
+| `log.py` | the per-process setup, the helpers below, `logger_main()` and the `Logger` class |
+
+Constants: `DEFAULT_LOG_LEVEL` (`logging.INFO` - the fallback of `init_logging()` and
+`parse_log_level()`; the level a run actually uses comes from `[logging] level` or
+`--log-level`, shipped `TRACE`), `LOG_FORMAT` (§4), `DATE_FORMAT` (`%Y-%m-%d %H:%M:%S`),
+`QUIET_LIBRARIES` / `QUIET_LIBRARY_LEVEL` (§8), `OWN_LOG_NAME` (`pypts.logger.own`, §4),
+`CONTROL_MESSAGES` (the members of `LoggerControl`).
+
+Functions every process uses:
+
+- `init_logging(log_queue=None, level=DEFAULT_LOG_LEVEL, log_file_path=None)` — once per
+  process entry point (never on a thread). Sets the root level and the quiet libraries,
+  replaces the root's handlers: a `QueueHandler` on `log_queue`, or, with no queue
+  (standalone tools, tests), a stdout handler. Remembers `log_file_path` for `get_log_path()`.
+- `get_log_path()` — the session log this process was given, or `None`. For reading only.
+- `switch_log_file(path)` — the GUI's unload (§6.0): queues `SwitchLogFile` and names the
+  new file in `get_log_path()` at once.
+- `start_run_log(path)` / `end_run_log()` — the Sequencer's run log (§6.0a): queue
+  `StartRunLog` / `EndRunLog`; `get_log_path()` keeps naming the session log.
+  All three return `False` and change nothing where there is no Logger process.
+- `log_run_log_header(mode, path)` — the three header lines (§6), `stacklevel=2` so they name
+  the caller; `describe_operator()` gives its user name, or `an unknown user`.
+- `set_stdout_logging_enabled(enabled)` — sends `SetStdoutEnabled`, or, standalone, mutes or
+  unmutes the console handler. The launcher starts the Logger with the echo **off** in every
+  mode (`startup.py`); the CLI and headless modes print their own console output.
+- `parse_log_level(name, default)`, `build_formatter()`.
+
+The Logger (`logger_main()` → `Logger.start()`):
+
+- Ignores Ctrl+C (`ignore_keyboard_interrupt()`): only `StopLogger` ends it.
+- Each item off the queue is a control message (`CONTROL_MESSAGES`, handled in a `match`
+  closed with `unhandled()`) or a record, written to the file and, if the echo is on, to
+  stdout. A failure on one item goes to stderr and `own_log` (§4); the next item is served.
+- `SwitchLogFile` — carry on in the new file. Opened before the old one is closed: if it
+  cannot be opened, the Logger stays where it was and says so (§4). **During a run log** it
+  does not switch: it only replaces the remembered session path, so the run ends where it
+  began and `EndRunLog` returns to the new session file.
+- `StartRunLog` — remember the session log and carry on in the run log. A second one without
+  an `EndRunLog` keeps the *first* session path, so the end still returns to the session log.
+- `EndRunLog` — back to the remembered session log, appending; nothing if none is remembered.
+- `StopLogger` — leave the loop, then `drain()` what is still queued (0.2 s wait per item).
+  The drain skips control messages, so a late `StopLogger` or switch cannot cut it short.
+- **Heartbeats to CORE** (`LoggerToCore`, built by the launcher): the queue wait is bounded by
+  `DEFAULT_INTERVAL_S`, so a quiet queue still beats. CORE watches the Logger like the other
+  modules (§7.1) but never stops it: the launcher does, after CORE has gone.

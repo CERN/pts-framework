@@ -37,8 +37,8 @@ makes one itself when `RunStarted` names none.
 - **End of run** — on `RunFinished`, `finish_run()` stores the verdict and `run_finished_at`
   (local `YYYY-mm-dd HH:MM:SS`), closes the CSV, then:
   - `rewrite_csv()` writes `report.csv` once more with every row's run-level cells
-    (`run_result`, metadata) filled in. With no recorded rows it returns early and
-    `report.csv` stays as written — header only.
+    (`run_result`, metadata) filled in. With no recorded rows it returns early and the
+    file keeps only its header row (it is still renamed, below).
   - `rename_csv()` gives it its final name, `file_stem()` + `.csv`. A rename that fails is a
     WARNING and the file stays `report.csv` - the name is cosmetic, the results are not.
 
@@ -127,10 +127,14 @@ From top to bottom:
 - **Metric tiles** — *Steps*, *Failed, error or stopped* (`PROBLEM_RESULTS`, red when above
   0), *Wall time* (`run_finished_at - run_started_at`; "Time in steps", the sum of the step
   durations, when the finish time is unknown), and one **filter chip** per result present,
-  worst first. Unticking a chip hides the rows with that result.
-- **Run** and **Environment** cards — metadata, recipe version, start and finish (Started
-  always opens a row, class `fact-row-start`, so Finished sits beside it on the right);
-  `ENVIRONMENT_FIELDS`. A CSV with no environment columns shows one "Not recorded" line.
+  worst first (`ordered_results()`: the `ResultType` integer order reversed, STOP … SKIP;
+  any unknown name after them). Unticking a chip hides the rows with that result, and a group
+  header whose rows are all hidden is hidden too.
+- **Run** and **Environment** cards — the Run card: metadata, recipe version, start and
+  finish, on a two-column grid (Started carries the class `fact-row-start`, which no CSS rule
+  styles - see *Known gaps*). The Environment card: `ENVIRONMENT_FIELDS` - host, platform,
+  Python and the pypts version. A CSV with none of the first three columns shows one
+  "Not recorded" line instead (`pypts_version` does not count, it was always written).
 - **Steps table** — buttons *Problems only*, *All results*, *Show all details*, *Hide all
   details*; a sticky header. Rows are grouped by consecutive `sequence_name` and `pass`
   (`group_rows()`): each group has a header with its per-result counts, and - when the run
@@ -144,8 +148,12 @@ From top to bottom:
   error's headline (`error_headline()`: a traceback's last line, otherwise the first line).
   The hidden detail row holds the full error (scrolled to its end on opening), the inputs
   and outputs side by side as indented JSON (`pretty_json()`; empty objects are left out),
-  and the step id. A row with nothing to show has no toggle. On a narrow window (820 px or
-  less) the Type and Started columns are hidden.
+  and the step id. A row with nothing to show has no toggle. A click on the row toggles it,
+  unless it ended a text selection; *Show all details* / *Hide all details* leave filtered
+  rows alone. On a narrow window (820 px or less) the Type and Started columns are hidden.
+- **Title and footer** — the tab title is `<verdict> · <recipe> · pypts report`; a
+  `<meta name="generator">` and the footer (`Generated <time> by pypts <version>`) name the
+  pypts version.
 - **Counting** — sequence rows are summaries, not steps: `count_results()` skips them, for
   the tiles, chips and group counts alike. It also skips **replaced** rows
   (`replaced_rows()`, by `step_id`): an engineering run counts each step once, with its latest
@@ -203,5 +211,13 @@ handlers (`start_run`, `record_step`, `record_metadata`, `finish_run`, `rename_c
 - `sequence_name` is not restored when a nested sequence ends: the rows after it keep the
   inner sequence's name (e.g. the showcase's `Power on` is stamped `Settle`, not
   `PowerCycle`), so the HTML groups them under the wrong header. Not fixed yet.
+- `fact-row-start` has no rule in `PAGE_CSS`: the Run card is a plain two-column grid, so
+  Started opens a row only when the facts before it (metadata + recipe version) are even in
+  number - with the default single `serial_number`. With 0 or 2 metadata names Started sits on
+  the right and Finished wraps to the next row.
+- An engineering run's preview can show no metadata: `render_html()` reads the values from
+  `rows[0]`, whose metadata cells stay blank until `rewrite_csv()` at the end, so a value
+  learned after the first step is missing from the identity line and the Run card - while the
+  file name (`board_id()`, from `self.metadata`) already carries it.
 - TDMS plots, configurable templates, `report.type` / `report.theme` — planned (roadmap §1.19,
   Phase 4).

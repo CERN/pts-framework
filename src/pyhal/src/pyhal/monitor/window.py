@@ -30,9 +30,12 @@ stop runs on a worker `threading.Thread`, and the worker reports back through a 
   do). One at a
   time; while it runs both buttons are disabled and the status bar says what runs. Its result
   goes to the status bar, and a list of devices not torn down also to a warning dialog.
-- **The log tail** reads the HAL's log from its first record (`from_start`), so the HAL's
-  startup is shown too, and calls its sink on its own thread with each record's own time:
-  the sink only emits it; it never blocks, logs, or calls drain()/stop(). When the tail
+- **The log tail** reads the last MAX_REMEMBERED_LINES lines of the HAL's log (`hal.log`, which
+  every HAL on this folder appends to), so earlier HALs' records are shown too, and calls its
+  sink on its own thread with each record's own time: the sink only emits it; it never
+  blocks, logs, or calls drain()/stop(). Once those lines are all passed (`on_caught_up`), the
+  log panel is scrolled to this HAL's start marker (hal_log.start_marker(pid); the oldest line
+  when the marker is not in the panel); new records then follow as before. When the tail
   follows another HAL, the log panel is cleared first.
 - **Closing** (`HAL monitor close`): closeEvent stops the timer and starts a worker that waits
   for a running poll, stops the tail and closes the link. Nothing is sent to the HAL; the
@@ -83,11 +86,12 @@ from PySide6.QtWidgets import (
 
 from pyhal import client
 from pyhal.client import DEFAULT_PORT
+from pyhal.hal_log import start_marker
 from pyhal.monitor.device_grid import DeviceGrid
 from pyhal.monitor.device_panel import DevicePanel
 from pyhal.monitor.info_dialog import InfoDialog
 from pyhal.monitor.link import MonitorLink
-from pyhal.monitor.log_section import LogSection
+from pyhal.monitor.log_section import MAX_REMEMBERED_LINES, LogSection
 from pyhal.monitor.style import (
     AMBER,
     CLOSE_ALL_SVG,
@@ -187,6 +191,8 @@ class _Signals(QObject):
     log_record = Signal(int, str, str)
     #: The tail follows another log file: the panel is emptied first.
     log_cleared = Signal()
+    #: The tail has passed what the file held when it started: the pid of the HAL it follows.
+    log_caught_up = Signal(int)
 
 
 class MonitorWindow(QMainWindow):
@@ -216,6 +222,7 @@ class MonitorWindow(QMainWindow):
         self._signals.acted.connect(self._show_action_result)
         self._signals.log_record.connect(self.add_log_record)
         self._signals.log_cleared.connect(self._clear_log)
+        self._signals.log_caught_up.connect(self._scroll_log_to_start)
 
         self._closed = False
         self._polling = False
@@ -480,10 +487,17 @@ class MonitorWindow(QMainWindow):
             return
         self._stop_tail()
         self._tail_key = key
-        # The new tail reads its file from the start: the panel starts again with it.
+        # The new tail reads its file's last lines: the panel starts again with it.
         self._signals.log_cleared.emit()
         sink = self._log_sink()
-        self._tail = self.link.log_tail(sink)
+        signals = self._signals
+        pid = report.pid
+
+        def caught_up() -> None:
+            # On the tail's thread, as the sink.
+            signals.log_caught_up.emit(pid)
+
+        self._tail = self.link.log_tail(sink, MAX_REMEMBERED_LINES, caught_up)
         if self._tail is not None and self.link.hello is not None:
             self.tailed_log = self.link.hello.log
 
@@ -684,6 +698,11 @@ class MonitorWindow(QMainWindow):
     def _clear_log(self) -> None:
         if not self._closed:
             self.log_panel.clear()
+
+    def _scroll_log_to_start(self, pid: int) -> None:
+        """On the GUI thread: show the HAL's start marker at the top of the log panel."""
+        if not self._closed:
+            self.log_panel.scroll_to_text(start_marker(pid))
 
     # --- workers and closing -------------------------------------------------------
 

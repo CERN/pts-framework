@@ -10,9 +10,11 @@ class ValidationIssue:
 
     severity  'error'   - the recipe will not load; the problem must be fixed.
               'warning' - the recipe will load but something looks wrong.
-    field     Where the problem is, e.g. 'header' or
-              "sequence 'Main', steps[1] 'Pause'"; only a warning keeps the
-              dotted form ('header.version').
+    field     Where the problem is: 'header' or "sequence 'Main', steps[1]
+              'Pause'" for a schema problem, 'recipe' for a load refusal, and
+              for the verificator's own checks 'yaml', 'file', 'document N',
+              'sequences' or a dotted header field ('header.main_sequence',
+              'header.version').
     message   Short description of what is wrong.
     hint      What to do to fix it, with a YAML example where useful.
     line      1-based line number in the YAML source, or None if not trackable.

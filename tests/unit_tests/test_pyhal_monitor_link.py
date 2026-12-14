@@ -177,7 +177,7 @@ def test_status_is_none_when_no_hal_answers(make_link):
     link = make_link(_free_port())
     assert link.status() is None
     assert link.hello is None
-    assert link.log_tail(lambda level, message: None) is None
+    assert link.log_tail(lambda level, message, clock: None, 10) is None
 
 
 def test_actions_raise_when_no_hal_answers(make_link):
@@ -260,26 +260,40 @@ def test_the_link_cannot_start_a_hal(make_link):
 
 def test_the_log_tail_follows_the_last_hellos_log(start_hal, make_link, tmp_path):
     log_file = tmp_path / "hal.log"
-    # Written before the tail starts: the monitor's tail reads from the file's start.
-    log_file.write_text("2026-11-23 09:59:58.000;INFO;pyhal;the startup\n", encoding="utf-8")
+    # Written before the tail starts: the monitor's tail reads the file's last lines, here
+    # the last two of three.
+    log_file.write_text(
+        "2026-11-23 09:59:57.000;INFO;pyhal;an older line\n"
+        "2026-11-23 09:59:58.000;INFO;pyhal;the startup\n"
+        "2026-11-23 09:59:59.000;INFO;pyhal;started\n",
+        encoding="utf-8",
+    )
     hal = start_hal(log_path=str(log_file))
     link = make_link(hal.port)
     # No hello yet: no log to follow.
-    assert link.log_tail(lambda level, message, clock: None) is None
+    assert link.log_tail(lambda level, message, clock: None, 2) is None
     assert link.status() is not None
     records: list[tuple[int, str, str]] = []
-    tail = link.log_tail(lambda level, message, clock: records.append((level, message, clock)))
+    caught_up = threading.Event()
+    tail = link.log_tail(
+        lambda level, message, clock: records.append((level, message, clock)),
+        2,
+        caught_up.set,
+    )
     assert tail is not None
     try:
+        assert caught_up.wait(5)
         with open(log_file, "a", encoding="utf-8") as handle:
             handle.write("2026-11-23 10:00:00.000;WARNING;pyhal;a line\n")
         tail.drain()
     finally:
         tail.stop()
-    # The HAL in the test process logs into the file too: only the two lines written here.
-    mine = [record for record in records if record[1] in ("the startup", "a line")]
+    # The HAL in the test process logs into the file too: only the lines written here.
+    written = ("an older line", "the startup", "started", "a line")
+    mine = [record for record in records if record[1] in written]
     assert mine == [
         (logging.INFO, "the startup", "09:59:58"),
+        (logging.INFO, "started", "09:59:59"),
         (logging.WARNING, "a line", "10:00:00"),
     ]
 

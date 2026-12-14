@@ -32,7 +32,13 @@ whole-line reading `LogTail` is built on), `stream_reader.py` (Qt-free reader of
 `stream_graph.py` (`StreamGraph` — the XY graph widget, §20),
 `run_state.py` (`RunState` — where the run is, one owner, §13),
 `run_progress.py` (`RunProgress` — the progress bar across the top of the right-hand pane, §15),
-`single_instance.py` (`InstanceServer` / `show_running_instance()` — one window per user, §21).
+`single_instance.py` (`InstanceServer` / `show_running_instance()` — one window per user, §21),
+`interaction_panel.py` (`InteractionPanel` — the step card, the picture area and the three
+question pages, §7, §18), `settings_dialog.py` (`SettingsDialog`, §10c),
+`step_yaml_popup.py` / `yaml_highlighter.py` (the YAML panel and its colours, §12), and
+`gui_theme.py` — `configured_theme()` (the `[gui] theme` reading the Recipe Creator shares,
+§10c), `detect_system_dark_mode()` and `install_system_theme_sync()` (the OS scheme and its
+live sync, used for `system`; also by the Recipe Creator and the Recipe Editor v2).
 Styling: `palette.py` — **every colour the GUI uses, and the only file allowed a
 hex literal** (§10) — plus `styles.py` (the light/dark QSS built from those
 tokens) and `resources.py` (logo, end-of-run logo and "No image available" loaders). The vendored scaffold in `scaffold/` is no longer used by the
@@ -282,7 +288,7 @@ upstream template) is still an open roadmap TODO before v1.0.
 | Qt element | Content |
 |---|---|
 | `addToolBar(top_bar)` | `TopBarContent(QToolBar)` — Open / Close / Recipe / Start / Pause / Stop / End run / Report / Folder, each a `QToolButton` in `ToolButtonTextUnderIcon` with a small label (`_labelled_button()`, `OPEN_LABEL` … `REPORT_LABEL`, `REPORT_FOLDER_LABEL`; Start reads `RESUME_LABEL` while paused). `styles.py` gives them `padding: 2px 8px; font-size: 10px`. No sequence chooser (§5.3). The report button sits beside Stop and opens the last run's HTML report (`GUI.open_report()`, `GUI.report_path`). It is greyed while there is none: from the window opening, a run starting or a recipe unloading until `ReportReady` names one (`GUI._set_report_path()` → `TopBarContent.set_report_available()`), and an engineering run's preview, rewritten after each pass, lights it between passes. A report deleted since is a warning. Beside it, **Folder** (`report_folder_button`, `_REPORT_FOLDER_SVG`, never greyed) opens the folder `ReportReady` named (`GUI.open_report_folder()`, `GUI.report_dir`, cleared with `report_path`), the `paths.reports_dir` root before that or while a new run is on; a missing folder is a warning. Then the spacer and the run metadata (§10b) |
-| `setMenuBar` (built in `_build_menu()`) | File (Open Recipe, Open Recent → §9, Unload Recipe → §16, Open Config — hands `config.ini` to the machine's default editor via `_open_in_text_editor()` (`QDesktopServices`, Notepad / `xdg-open` fallback), path on hover, Restart → §10a, Exit) / Edit (Recipe Editor — `open_recipe_creator()` starts `python -m pypts.helper_applications.recipe_creator [loaded recipe]` as its own process, never waited on; Recipe Editor v2 — `open_recipe_editor_v2()` starts `pypts.helper_applications.recipe_editor` the same way, both through `_start_recipe_tool()`, which builds the command and hands it to `_start_tool()` (the `Popen`, kept in `_tool_processes`, a `report_problem()` WARNING when it will not start); Engineering Mode — checkable, §17; Settings → §10c, with the Storage page, Clear recent recipes and Restore default settings → §10a) / View (Appearance — Settings on its Appearance page; Full Screen, F11; HAL Monitor — `open_hal_monitor()` starts `python -m pyhal.monitor` (`HAL_MONITOR_MODULE`, no arguments: the monitor's default port is the one CORE's HAL link uses) through `_start_tool()`, one window per click, never waited on; the GUI imports nothing of `pyhal`; `pyhal.md` → *The monitor*) / About (GitHub, Wiki - both open a URL, §12) |
+| `setMenuBar` (built in `_build_menu()`) | File (Open Recipe, Open Recent → §9, Unload Recipe → §16, Open Config — hands `config.ini` to the machine's default editor via `_open_in_text_editor()` (`QDesktopServices`, Notepad / `xdg-open` fallback), path on hover, Restart → §10a, Exit) / Edit (Recipe Editor — `open_recipe_creator()` starts `python -m pypts.helper_applications.recipe_creator [loaded recipe]` as its own process, never waited on; Recipe Editor v2 — `open_recipe_editor_v2()` starts `pypts.helper_applications.recipe_editor` (`RECIPE_EDITOR_V2_MODULE`; the Creator's is `RECIPE_CREATOR_MODULE`) the same way, both through `_start_recipe_tool()`, which builds the command and hands it to `_start_tool()` (the `Popen`, kept in `_tool_processes`, a `report_problem()` WARNING when it will not start); Engineering Mode — checkable, §17; Settings → §10c, with the Storage page, Clear recent recipes and Restore default settings → §10a) / View (Appearance — Settings on its Appearance page; Full Screen, F11; HAL Monitor — `open_hal_monitor()` starts `python -m pyhal.monitor` (`HAL_MONITOR_MODULE`, no arguments: the monitor's default port is the one CORE's HAL link uses) through `_start_tool()`, one window per click, never waited on; the GUI imports nothing of `pyhal`; `pyhal.md` → *The monitor*) / About (GitHub `_REPOSITORY_URL`, Wiki `_DOCUMENTATION_URL`, each URL as its tooltip — `open_external_url()` hands it to `QDesktopServices`; a machine with no browser set up gets a WARNING, nothing more) |
 | `recipe_label` (`QLabel`) | "Loaded…" / "Running…" / "Done - {recipe}", above the splitter, alone in its row |
 | `QSplitter` 52/48 | left: `view_tabs` over `left_stack`; right: a pane holding `run_progress` over `CenterContent` |
 | `run_progress` (`RunProgress`) | the top of the right-hand pane, its whole width, level with `view_tabs` — the green run progress bar and `6 / 15 (40 %)` (§15) |
@@ -290,7 +296,7 @@ upstream template) is still an open roadmap TODO before v1.0.
 | `view_tabs` (`ViewTabBar`) | Run \| Summary; `currentChanged` drives `left_stack` (§14). In the same row, after a stretch at the pane's right edge, `fold_all_button` / `unfold_all_button` (`FOLD_ALL_TEXT` "Fold all", `UNFOLD_ALL_TEXT` "Unfold all", `QPushButton#foldButton`) → `step_table.collapse_all()` / `expand_all()`; greyed while no row folds (`PtsMainWindow.refresh_fold_buttons()` after `show_sequence()` and the unload, from `StepTableContent.has_groups()`). A recipe still opens folded |
 | `left_stack` `TAB_RUN` | `run_stack`: the idle placeholder (CERN logo + "Open a YAML recipe…") until a sequence is shown, then `StepTableContent` |
 | `left_stack` `TAB_SUMMARY` | `SummaryPanel` — the last run summed up, four cards in a scroll area (§14) |
-| `QStatusBar` | status label (stretch=1), then two permanent labels at the right: a faint `pypts <version>` and `ENGINEERING MODE` (hidden outside the mode, §17) |
+| `QStatusBar` | status label (stretch=1: `Status: <text>` from `show_status()`; `show_error()` writes `Error: <message>` there instead), then two permanent labels at the right: a faint `pypts <version>` and `ENGINEERING MODE` (hidden outside the mode, §17) |
 
 ---
 
@@ -384,7 +390,7 @@ would be. A `UserPathRequest` (UserLoading) takes `ask_user_path()` → `show_pa
   Select the calibration file for this unit.
 
   [ C:\bench\cal\unit42.csv          ] [Browse...]
-  (hint: why OK is disabled - empty when the path is fine)
+  (hint: why OK is disabled - blank when the path is fine)
                                [ OK ]  [ Cancel ]
 ```
 
@@ -400,8 +406,9 @@ rule — the operator types something or cancels — and it is why no recipe has
 
 **The path page's OK is enabled only for an existing path of the right kind.**
 `interaction_panel.path_problem(text, select)` is the one check: it returns the hint shown
-under the field (`No such file.`, `That is a folder - a file is asked for.`, and the folder
-equivalents) or `""` when the path will do, and both the OK button and Return in the field go
+under the field (an empty field asks for a path or **Browse...**; then `No such file.`,
+`That is a folder - a file is asked for.`, and the folder equivalents) or `""` when the path
+will do, and both the OK button and Return in the field go
 through it. It runs on every keystroke, like the text page's check. The operator may type or
 paste a path, or press **Browse...**: `QFileDialog.getOpenFileName` for `select: file`,
 `getExistingDirectory` for `select: folder`, parented to the window, starting in the folder of
@@ -645,7 +652,8 @@ enters the list. `HmiClient` is untouched by all of this.
 
 **None of the three ways in is offered during a run** (2026-09-15). The top bar greys
 its Open button in `show_run_started()`, and `GUI._set_recipe_opening_enabled()` does
-the same for File > Open Recipe and the File > Open Recent submenu. A load mid-run
+the same for File > Open Recipe and the File > Open Recent submenu, while steps run
+(between the passes of an engineering run they are offered and end the run first, §17). A load mid-run
 would repaint the step table with new step ids and the rest of the run's events would
 miss their rows. CORE does not refuse a `LoadRecipe` during a run - the decision is that
 the frontend not offering it is enough (roadmap §1.42).
@@ -724,7 +732,8 @@ roadmap already has as a TODO, and would then own both the shape and the colour.
 **No file in `hmi/gui/` may contain a hex literal except `palette.py`.** A unit
 test enforces it (`test_no_colour_literal_lives_outside_the_palette`), because the
 rule is only worth having if it cannot quietly decay. Changing how the GUI looks
-is an edit to that one file.
+is an edit to that one file. Known gap: the test globs `hmi/gui/*.py` only, so `scaffold/`
+is not checked (it holds no hex literal today).
 
 What lives there, and why it is split three ways:
 
@@ -868,8 +877,10 @@ Edit > Settings (or View > Appearance) -> GUI._open_settings()
 pypts by hand — both files are read once per start. A `bench.ini` edit needs a fresh HAL
 server too, which the restart gives only when this pypts started the HAL (its close stops it);
 a HAL that was already running keeps its devices (`src/pyhal/src/pyhal/pyhal.md` → *Configuration*). No question; greyed out
-from `show_run_started()` to `show_run_finished()`. The new window opens with no recipe.
-`restart(reason)` logs `reason` at INFO; Restore default settings passes
+while steps run (`RunState.in_progress`, set by `_set_run_state()`, §13) - so it is enabled
+between the passes of an open engineering run (`RUN_OPEN`, §17). The new window opens with no
+recipe. `restart(reason)` logs `reason` at INFO and sets the status line to `Restarting`;
+Restore default settings passes
 `"pypts is restarting, so the default settings apply."`.
 
 **Decisions worth not undoing:**
@@ -878,8 +889,13 @@ from `show_run_started()` to `show_run_finished()`. The new window opens with no
   (`utilities/data_removal.py`) had to guard against a `paths.reports_dir` edited to a drive
   root or the home folder, and its guard failed open when a path could not be resolved. A page
   that only opens the folder has nothing to guard.
-- **Restore default settings is refused during a run**, with the reason shown in place
-  (`blocked_reason`): restarting would take the run down. Clearing the recents is not.
+- **Restore default settings is refused while steps run** (`RunState.in_progress`), with
+  the reason shown in place (`blocked_reason`): restarting would take the run down. Between
+  the passes of an open engineering run it is offered, like Restart. Clearing the recents is
+  never refused.
+- **Under `pypts.api.open_gui()` nothing restarts**: the launcher's `main()` acts on the exit
+  code, `open_gui()` ignores `run_gui()`'s answer, so Restart and an accepted Restore default
+  settings just close the window (`api/api.md`). Known gap.
 - **The restart exit code reaches the launcher through `gui_main()`**, which exits with
   `GUI.exit_code` once `app.exec()` returns — not through `QApplication.exit(code)` in
   `on_stop()`, which, called while no event loop runs (every test that stops a GUI), leaves
@@ -1049,7 +1065,7 @@ the toolbar never sees the event.
 return value proves nothing.
 
 **Unavailable looks unavailable** (2026-10-09). Every toolbar icon that can be disabled —
-Open, ×, preview, Start, Pause, Stop, Report — is redrawn in `icon_disabled` by
+Open, ×, preview, Start, Pause, Stop, End run, Report (Folder never is) — is redrawn in `icon_disabled` by
 `_refresh_icons()` while it is. The menus follow the same rule in
 `styles.py`: `QMenu::item:disabled` (also when hovered, so a disabled entry does not light
 up as if it could be clicked) and `QMenuBar::item:disabled` use `toolbutton_disabled`. That
@@ -1390,7 +1406,9 @@ the state.
 
 **Prompts stay usable.** Nothing is blocked while pausing or paused — the step running
 when Pause is pressed may be a question that must be answered before the hold begins.
-Stop works in every state. The step table's panel gate (§12) stays on for the whole
+Stop works while a run or a pass is moving, pausing or paused; it is greyed while an
+engineering run's teardown runs (`ENDING`, `top_bar.show_run_ending()`) and between its
+passes (`RUN_OPEN`, where End run closes the run). The step table's panel gate (§12) stays on for the whole
 run, a hold included.
 
 ## 14. The Run | Summary tabs
@@ -1680,7 +1698,7 @@ then forgets the streams and the run folder.
 | When | The picture area shows |
 |---|---|
 | No run (no recipe, or loaded and not yet run) | the CERN logo; no step card |
-| After a run | the logo marked "TESTS PASSED" (`CERN_Logo_passed.png`: PASS, DONE) or "TESTS FAILED" (`CERN_Logo_failed.png`: FAIL, ERROR, STOP); SKIP keeps the plain logo — `center_view.run_result_image()`. Above it, on the left, `InteractionPanel.run_info_label`: "Recipe: {name}" over "Run time: {elapsed_text}" (`interaction_panel.run_info_text()`; the run time is measured by `CenterContent.run_finished(result, recipe_name)` from `RunDisplay.run_started_at`), shown and hidden with the badges. Under it, on the left too, `InteractionPanel.run_counts_row`: Summary-tab `SummaryBadge`s for TOTAL and `interaction_panel.END_OF_RUN_COUNTS` (in the order TOTAL, PASS, DONE, SKIP, FAIL, ERROR — zeros shown, STOP left out), from `RunDisplay.counts` (no group rows; TOTAL counts every verdict, STOP included), handed over by `run_finished()` through `set_run_result(image, counts)`; visible exactly while that logo is (`_refresh_run_counts()`, `is_showing_run_counts()`), so a look-back hides it. It stays until the next run starts or a recipe is loaded or unloaded (`InteractionPanel.set_run_result(None)`). No step card |
+| After a run | the logo marked "TESTS PASSED" (`CERN_Logo_passed.png`: PASS, DONE) or "TESTS FAILED" (`CERN_Logo_failed.png`: FAIL, ERROR, STOP); SKIP keeps the plain logo — `center_view.run_result_image()`. Above it, on the left, `InteractionPanel.run_info_label`: "Recipe: {name}" over "Run time: {elapsed_text}" (`interaction_panel.run_info_text()`; the run time is measured by `CenterContent.run_finished(result, recipe_name)` from `RunDisplay.run_started_at`), shown and hidden with the badges. Under it, on the left too, `InteractionPanel.run_counts_row`: Summary-tab `SummaryBadge`s for TOTAL and `interaction_panel.END_OF_RUN_COUNTS` (in the order TOTAL, PASS, DONE, SKIP, FAIL, ERROR — zeros shown, STOP left out), from `RunDisplay.counts` (no group rows; TOTAL counts every verdict, STOP included), handed over by `run_finished()` through `set_run_result(image, counts, info)` (`info` is the `run_info_text()` for `run_info_label`); visible exactly while that logo is (`_refresh_run_counts()`, `is_showing_run_counts()`), so a look-back hides it. It stays until the next run starts or a recipe is loaded or unloaded (`InteractionPanel.set_run_result(None)`). No step card |
 | A question with its own picture is open | that picture — the run's view comes back once it is answered (`CenterContent._answer()`), a graph caught up (the stream kept recording); the step card stays on the step that asks |
 | A question without a picture is open | the run's view stays (its picture, its graph, or none) — `CenterContent._question_shown()` |
 | A run, a graph applies (rule above) | the live graph of that stream, under the step card; `Waiting for stream <name>` until its file exists |

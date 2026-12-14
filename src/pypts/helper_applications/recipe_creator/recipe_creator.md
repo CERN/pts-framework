@@ -7,6 +7,14 @@ The verificator lived in a sibling `recipe_verificator/` package until
 did — so it moved in here, and everything the Creator owns is now in one
 folder. Its import path is `pypts.helper_applications.recipe_creator`.
 
+The Creator is started by `python -m pypts.helper_applications.recipe_creator [recipe.yml]`,
+`run_recipe_creator.py`, or pypts' **Edit → Recipe Editor**, which passes the loaded recipe;
+a path given on the command line is opened as File → Open would (`open_file()`).
+
+The package is outside the quality gates: ruff ignores `ALL` for
+`src/pypts/helper_applications/recipe_creator/*` (`pyproject.toml`, pre-refactor code ported in
+roadmap Phase 6), and it is not in the `[tool.mypy]` scope.
+
 ## What the verificator does
 
 Validates a recipe YAML file or string and returns **every problem found in one
@@ -49,11 +57,14 @@ header with no sequence documents after it.
 | `rc_io.py` | `save_recipe_text()` — the save both editors share: writes the file, reports a failure itself (log and dialog), returns whether it succeeded |
 | `rc_logging.py` | The Creator's own log file and its handler for uncaught errors — see Logging below |
 | `rc_model.py` | `RecipeModel` and the `QUndoCommand` subclasses |
-| `rc_widgets.py` | The custom widgets — including `YamlEditor` and `PaletteYamlHighlighter`, which replaces the stock highlighter — and `creator_stylesheet()`, the Creator's own rules on top of pypts' stylesheet |
+| `rc_widgets.py` | The custom widgets: `YamlEditor` and `PaletteYamlHighlighter` (replaces the stock highlighter), `VerificationPanel` (the problems), `InvalidOverlay`, `HeaderStrip`, `GlobalsEditorDialog`, `StepFormWidget`, `MappingRowsWidget` / `MappingYamlWidget` (inputs and outputs), the three step views `ListStepView` / `CardStepView` / `PanelsStepView` — and `creator_stylesheet()`, the Creator's own rules on top of pypts' stylesheet |
 | `customGUIModules.py` | The plain-text YAML editor base: `ScintillaYamlEditor` and the stock `YamlHighlighter` that `YamlEditor` builds on |
 | `issue.py` | `ValidationIssue` dataclass — the single result type |
 | `verificator.py` | Validation pipeline: `verify_file(path)`, `verify_string(content)` and `verify_and_parse(content)` |
 | `__init__.py` | Public exports: `ValidationIssue`, `verify_and_parse`, `verify_file`, `verify_string` |
+
+Tests: `test_verificator.py`, `test_verificator_case_insensitivity.py`, `test_rc_model.py`,
+`test_rc_window.py`, `test_rc_io.py`, `test_rc_logging.py` (all in `tests/unit_tests/`).
 
 ## Logging
 
@@ -93,7 +104,7 @@ Tests: `tests/unit_tests/test_rc_logging.py` (the hard crash runs in a subproces
   undo entry (`DELETE` removes the key); `duplicate_step(seq_idx, step_idx)` inserts a copy
   named "… (copy)" after the step.
 - `YamlEditor.set_step_lines(first, last)` tints a step's lines (0-based; -1, -1 for none).
-- `YamlEditor` commits (`text_committed`) only text that differs from what it last showed or
+- `YamlEditor` commits (`text_committed`) 400 ms after the typing stops, and only text that differs from what it last showed or
   committed. Re-colouring the text — a theme switch, the highlighter — also emits
   `textChanged`, and used to commit the same text as an edit: an "Edit YAML" undo entry and a
   modified recipe right after start-up, in both editors.
@@ -120,6 +131,16 @@ A change to any of these is a change to both editors.
   are disabled. `set_header_field()` ignores an edit then. While the
   text is invalid the same overlay says so instead, and *Undo to Last Valid* appears on the
   toolbar (it is always in the Edit menu).
+- **Invalid means the tree cannot show it** — not that the recipe would not load (that is the
+  verificator's verdict). `RecipeModel._parse()` / `_structure_problem()` decide it: the YAML
+  does not parse, a document is not a mapping, a `name` / `version` / `description` /
+  `sequence_name` / `steptype` / `step_name` is a list or mapping, `globals`, a step's `inputs`
+  or `outputs` is not a mapping, `steps` / `teardown_steps` is not a list or holds a non-mapping,
+  or a `wait_time` is not a number. The text is then kept exactly as typed, with its line marked.
+- **Menus.** File (New, Open, Save, Save As, Exit); Edit (Undo, Redo, Undo to Last Valid, Add
+  Step, Delete Step); View — *Toggle Dark Mode* (this session only, never saved to `[gui]
+  theme`), *List View* / *Card View* / *Panels View*, *Toggle Header*, *Toggle Log*; About —
+  GitLab and Wiki links.
 - **Step types.** The form looks a step's own fields up through
   `recipe_parser.steptype_key()`, so `Wait`, `wait` and `WAIT` all show `wait_time`; the Add
   Step menus list `STEP_TYPE_NAMES` (`PythonModule`, `Wait`, …). An outputs row's type list
@@ -232,9 +253,12 @@ Results are sorted: errors first (by line number), then warnings.
 
 ```python
 issue.severity  # "error" | "warning"
-issue.field     # where: "header", "sequence 'Main', steps[1] 'Pause'", "recipe" (a load
-                #   refusal); a warning keeps the dotted form "header.version"
-issue.message   # what is wrong; for an error, `f"{field}: {message}"` is the framework's sentence
+issue.field     # where: "header", "sequence 'Main', steps[1] 'Pause'" (a schema problem),
+                #   "recipe" (a load refusal); the verificator's own checks use "yaml", "file",
+                #   "document N", "sequences", or a dotted header field ("header.main_sequence",
+                #   "header.version")
+issue.message   # what is wrong; for a schema problem, `f"{field}: {message}"` is the
+                #   framework's sentence
 issue.hint      # fix suggestion, with a YAML example where useful
 issue.line      # 1-based line number in the YAML source, or None
 issue.is_error  # True if severity == "error"
@@ -245,7 +269,9 @@ str(issue)      # "[ERROR] (line 2) header: version: Field required"
 ## Integration with the Creator window
 
 `RecipeCreatorNewWindow` verifies with `verify_string(content)` on a 200 ms
-timer after each valid model change, and via the Validate action. Save is plain
+timer after each valid model change (New and Open included: `load_yaml()` emits `changed`),
+and via the Validate action. `RecipeModel.load_yaml()` itself also returns `verify_string(text)`,
+which `open_file()` shows at once. Save is plain
 `save_recipe_text()` — no verification pass of its own. The window gets back a
 `list[ValidationIssue]` and is responsible for rendering them (`message` in the
 problems panel, `hint` in its detail area). The verificator never prints to

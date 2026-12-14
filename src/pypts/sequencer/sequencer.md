@@ -53,8 +53,8 @@ A **pass** is one execution of the run's sequence: one `RunSequence`.
 - **`execute_sequence()`** — the pass thread's entry point. With no run open it opens one
   (`open_new_run()`), then runs the pass (`run_pass()`), and closes an ordinary run straight
   after (`close_run(run, teardown=False)`) in a `finally`.
-- **`open_new_run()`** — resolves the sequence (a refusal - no recipe, no such sequence -
-  sends nothing and returns None), makes the run folder and starts the run log in it
+- **`open_new_run()`** — resolves the sequence (a refusal - no recipe, no such sequence - is a
+  `report_problem()`, no `RunStarted`, and returns None), makes the run folder and starts the run log in it
   (`start_run_folder()`), builds the stream session, the globals (`dict(recipe.globals)`) and
   the metadata watcher, stores the `OpenRun` and emits `RunStarted` (`keep_open` copied). Then
   it enters the stream session and `pyhal.run_scope()` into the run's `ExitStack`
@@ -64,7 +64,10 @@ A **pass** is one execution of the run's sequence: one `RunSequence`.
   `session.begin_pass()`, INFO `Pass N of the engineering run started.` and `PassStarted`.
   `log_engineering_run()`, a fresh `Runtime` on the run's globals and emit seam with this
   pass's `excluded_step_ids`, the first metadata look, then `run_sequence_body()` from the step
-  layer - the sequence's steps and its teardown list, less the left-out rows. The pass's real
+  layer - the sequence's steps and its teardown list, less the left-out rows. An exception out
+  of the step layer is reported and makes the pass `ERROR`; with `stop_requested` set the
+  pass's verdict is `STOP` whatever the steps gave (a halt never sets it - `step/step.md`
+  §3.1). The pass's real
   results (`real_step_results()`) go into the run in a `finally` (`OpenRun.record()`), so
   whatever happens after, `RunFinished` carries what ran. An engineering pass then ends in
   `finish_pass()`: INFO `Pass N finished: RESULT - counts, T s.`, `PassFinished` (the pass's
@@ -74,7 +77,8 @@ A **pass** is one execution of the run's sequence: one `RunSequence`.
   `end_open_run()` on the sequence thread): `run_final_teardown()` sends `RunEnding`, logs INFO
   `The engineering run is ending: its teardown steps run now.` and runs `step.run_teardown()` -
   every teardown step, whatever the passes left out, straight through - and records its
-  results. Then, always, the `ExitStack` closes (the devices, then the streams), the run
+  results (an exception out of `run_teardown()` is reported with `report_error()` and nothing
+  of the teardown is recorded). Then, always, the `ExitStack` closes (the devices, then the streams), the run
   summary is logged, `open_run` is cleared, the run log ends, and `RunFinished` goes out.
   **Once `RunStarted` is out, `RunFinished` always follows**: the end - run log closed, then
   `RunFinished` - is in a `finally`, and the run is `ERROR` until the summary has returned; an
@@ -117,10 +121,12 @@ A **pass** is one execution of the run's sequence: one `RunSequence`.
   Logger process (unit tests) there is no run log and `run_log_path` is `""`. After the run
   the session log gets `The run's log is <path>`. `reports_dir` defaults to
   `reports_dir_from_config()` (`paths.reports_dir`); tests replace it.
-  `RunFinished.outcomes` and the run summary lines count **real steps** at every depth
+  `RunFinished.outcomes` and the run summary (`log_run_summary()`: three INFO lines, the
+  counts from `count_verdicts()` / `describe_counts()`) count **real steps** at every depth
   (`real_step_results()`): the row of a called sequence is not counted, the steps inside it
-  are (`step/step.md` §2.8). Also watches `report_metadata` globals and forwards `RunMetadata`
-  updates to CORE.
+  are (`step/step.md` §2.8). Also watches `report_metadata` globals
+  (`send_changed_metadata()`): each that appeared or changed is logged at INFO and forwarded
+  to CORE as `RunMetadata`.
 - **The run's devices** — `open_new_run()` enters `pyhal.run_scope()` for the run
   (`src/pyhal/src/pyhal/pyhal.md` → *The client*, *Lifetime*): the devices are on the HAL server, which
   CORE connected to at startup (`core/core.md` → *The HAL link*). On entry every run - also one
@@ -147,7 +153,11 @@ A **pass** is one execution of the run's sequence: one `RunSequence`.
 - **Operator interaction** — `ask_operator()` puts a `UserPromptRequest`,
   `UserTextRequest` or `UserPathRequest` on the CORE link and blocks in `PendingRequests.wait()` until the
   response arrives. The event loop must keep turning; `ask_operator` runs on the sequence
-  thread, not the event loop thread.
+  thread, not the event loop thread. `deliver_response()` hands the answer over on the event
+  loop; one nobody waits for any more (late, or answered twice) is a DEBUG line.
+- **Stop** (`StopSequence`, the Stop button) — `stop_sequence()` logs INFO, sets
+  `stop_requested` and returns; it never waits. The step layer sees it at the next step
+  boundary and records the remaining steps SKIP; the teardown runs.
 - **Ending a run** — everything that ends an engineering run sets a flag and returns;
   `do_periodic_tasks()` acts once no sequence thread is alive. With a run open and
   `end_run_requested`, `forget_requested` or `stopping` set, `start_closing_run()` clears the
@@ -157,7 +167,7 @@ A **pass** is one execution of the run's sequence: one `RunSequence`.
   pending stop (`finish_stopping()`). `end_run()` (`EndRun`) logs INFO `The operator asked to
   end the run.` and sets `end_run_requested`; asked during a pass, the run ends after that
   pass. With no engineering run open it does nothing (DEBUG).
-- **Stop** (`StopSequencer`, the application closing) — `stop()` never waits. With no
+- **Stopping the module** (`StopSequencer`, the application closing) — `stop()` never waits. With no
   sequence running and no run open it calls `finish_stopping()` at once: `running = False`
   and `send_goodbye()`. Otherwise it logs INFO `Waiting for the running test to stop.`, sets
   `stop_requested` - exactly what the Stop button sets - and `stopping`, and returns. A
@@ -171,8 +181,9 @@ A **pass** is one execution of the run's sequence: one `RunSequence`.
   `RunFinished` on the same queue. `start()` has a `finally` that sends the goodbye for a
   loop that dies instead of ending; `send_goodbye()` is guarded so only one
   `SequencerStopped` ever goes out.
-- **Pause / Resume** (GUI only) — `PauseSequence` sets `pause_requested` (ignored with no
-  sequence running); `ResumeSequence` clears it. The step layer calls the Runtime seam
+- **Pause / Resume** (GUI only) — `PauseSequence` sets `pause_requested`; `ResumeSequence`
+  clears it. Both are logged at INFO, and both are ignored (a DEBUG line) with no sequence
+  running. The step layer calls the Runtime seam
   `hold_if_paused(step_name, position, total)` before every main step - including a step
   inside a called sequence, where `position`/`total` count within that sequence, but never
   before the row of the call itself; `Sequencer.hold_if_paused()`

@@ -784,6 +784,80 @@ def _append(path: Path, text: str) -> None:
         file.write(text.encode("utf-8"))
 
 
+@pytest.mark.parametrize(
+    ("text", "count", "expected"),
+    [
+        ("a\nb\nc\n", 2, "b\nc\n"),
+        ("a\nb\nc\n", 3, "a\nb\nc\n"),
+        ("a\nb\nc\n", 9, "a\nb\nc\n"),
+        ("a\nb\nc", 1, "c"),
+        ("a\nb\nc", 2, "b\nc"),
+        ("", 5, ""),
+        ("a\nb\n", 0, ""),
+    ],
+)
+def test_offset_of_last_lines_finds_where_the_last_lines_begin(tmp_path, text, count, expected):
+    path = tmp_path / "hal.log"
+    path.write_bytes(text.encode("utf-8"))
+    offset = client.offset_of_last_lines(str(path), count)
+    assert text.encode("utf-8")[offset:].decode("utf-8") == expected
+
+
+def test_offset_of_last_lines_reads_across_blocks(tmp_path, monkeypatch):
+    monkeypatch.setattr(client, "LOG_TAIL_BLOCK_BYTES", 7)
+    lines = [f"line {number:03d}\n" for number in range(50)]
+    path = tmp_path / "hal.log"
+    path.write_bytes("".join(lines).encode("utf-8"))
+    offset = client.offset_of_last_lines(str(path), 13)
+    assert path.read_bytes()[offset:].decode("utf-8") == "".join(lines[-13:])
+
+
+def test_a_tail_on_the_last_lines_passes_them_then_says_it_caught_up(tmp_path):
+    path = tmp_path / "hal.log"
+    # A traceback's continuation line first among the last three lines: dropped, as a
+    # record whose first line is not there.
+    path.write_text(
+        _record("INFO", "old")
+        + _record("ERROR", "boom\nTraceback line")
+        + _record("INFO", "recent one")
+        + _record("WARNING", "recent two"),
+        encoding="utf-8",
+    )
+    got: list[tuple[int, str]] = []
+    caught_up = threading.Event()
+    tail = client.LogTail(
+        str(path),
+        lambda level, text: got.append((level, text)),
+        last_lines=3,
+        on_caught_up=caught_up.set,
+    )
+    tail.start()
+    try:
+        assert caught_up.wait(5)
+        assert got == [(logging.INFO, "recent one"), (logging.WARNING, "recent two")]
+        _append(path, _record("INFO", "new"))
+        _wait_for(got, 3)
+    finally:
+        tail.stop()
+    assert got[2] == (logging.INFO, "new")
+
+
+def test_a_tail_follows_a_rolled_over_file_from_its_start(tmp_path):
+    path = tmp_path / "hal.log"
+    path.write_text(_record("INFO", "x" * 200), encoding="utf-8")
+    got: list[tuple[int, str]] = []
+    tail = client.LogTail(str(path), lambda level, text: got.append((level, text)))
+    tail.start()
+    try:
+        # As the HAL rolls over: the file renamed, a new and shorter one begun.
+        path.rename(tmp_path / "hal_20260101_120000.log")
+        path.write_text(_record("INFO", "in the new file"), encoding="utf-8")
+        _wait_for(got, 1)
+    finally:
+        tail.stop()
+    assert got == [(logging.INFO, "in the new file")]
+
+
 def test_the_tail_passes_new_records_with_their_level(tmp_path):
     path = tmp_path / "hal.log"
     path.write_text(_record("INFO", "written before the connect"), encoding="utf-8")

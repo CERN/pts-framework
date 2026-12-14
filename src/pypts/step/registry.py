@@ -46,9 +46,10 @@ def build_step(step_data: dict[str, Any]) -> Step:
     """
     Build one step from its YAML mapping.
 
-    Every key except `steptype` becomes a constructor argument, so an
-    unknown key is a TypeError at load time (the recipe layer wraps it with
-    the sequence and step context). The caller's dict is not touched.
+    Every key except `steptype` becomes a constructor argument. The recipe
+    layer has already refused an unknown key (recipe_schema.py); a constructor
+    error here - a TypeError, a ValueError - is wrapped by the recipe layer with
+    the sequence and step context. The caller's dict is not touched.
     """
     step_type = step_data["steptype"]
     step_class = STEP_TYPES.get(step_type.lower())

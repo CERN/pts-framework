@@ -55,12 +55,15 @@ For a tool that checks a recipe rather than loads it — the Recipe Creator's ve
 3. **Normalize** — the recipe language is case-insensitive. Keys of the header, sequences,
    steps and input/output entries are lowercased, and so are a step's `steptype` and an
    entry's `type`. Other values keep their case, and so do input/output *entry names*. An
-   `Indexed` step's `template` is normalized as a step. The steptype's rule is public as
+   `Indexed` step's `template` is normalized as a step, and each `parameter_sets` entry's
+   keys are lowercased (the argument and output names inside `inputs` / `expect` keep their
+   case). The steptype's rule is public as
    `steptype_key(steptype)` (`"Wait"` → `"wait"`, anything not text → `""`), for a tool that
    looks a step up in `STEP_TYPE_REQUIRED` or `STEP_SCHEMAS` — the Recipe Creator's form does.
 4. **Validate** (`recipe_schema.py`, via `validate_document()`) —
    `HeaderSchema.model_validate()` on the header, `SequenceSchema.model_validate()` on every
-   sequence document, which checks every step through `AnyStepSchema`. **All problems are
+   sequence document, which checks every step through `AnyStepSchema`; a sequence document
+   that is not a mapping is the problem `document N is not a mapping`. **All problems are
    collected and raised as one `RecipeError`**, so the author fixes the file in one round.
    Each problem (`SchemaProblem`) is Pydantic's own message at a location
    `_describe_problem()` makes
@@ -194,12 +197,25 @@ verificator builds its hints from them, and they are written so its form can sho
 tooltips too. They are metadata only: no verdict depends on them.
 `test_recipe_schema.py` fails, naming model and field, when one is missing.
 
+The models, from the base down:
+
+| Model | Is |
+|------|---------|
+| `_RecipeModel` | The base of every model: unknown keys refused, numbers read as text, a bare key absent |
+| `HeaderSchema` / `SequenceSchema` | Document 1 / every further document |
+| `_StepFields` | `STEP_COMMON_DEFAULTS`; base of `SequenceStepSchema` and `IndexedStepSchema` |
+| `_NamedStep` | `_StepFields` + `step_name`, `id`; base of `WaitStepSchema` |
+| `_OrdinaryStep` | `_NamedStep` + `inputs`, `outputs`; base of the `PythonModule`, `UserInteraction`, `UserWrite`, `UserLoading` models |
+| `PassOutput`, `PassfailOutput`, `EqualsOutput`, `RangeOutput`, `GlobalOutput` | One `outputs` entry each, picked by `type` (`OutputEntry`) |
+| `ParameterSet` | One `parameter_sets` entry of an `Indexed` step |
+
 What the models add to the constants:
 
 - A bare key (`description:`, read by YAML as `None`) counts as absent: an optional field
   keeps its default, a required one is `Field required` (`_RecipeModel`).
-- An unknown key is **refused everywhere** — header, sequence, step, output entry,
-  parameter set (`extra="forbid"` on `_RecipeModel`, inherited by every model). A typo
+- An unknown key is **refused** in the header, a sequence, a step, an output entry and a
+  parameter set (`extra="forbid"` on `_RecipeModel`, inherited by every model). Not in an
+  `inputs` entry: that is a plain validator (`_input_entry()`), not a model (Known gaps). A typo
   (`teardown_step`, `main_sequnce`, `mx`) used to load in the header, a sequence or an
   output entry and quietly drop what it meant. A key in `REMOVED_SEQUENCE_KEYS` on a
   sequence is refused with its sentence instead of `Extra inputs are not permitted`
@@ -232,12 +248,14 @@ it: `step_sources_by_sequence(path)` → `{sequence_name: (StepSource per row, .
 `StepSource` is **the sequence document the row's step belongs to, exactly as written**
 (comments and formatting kept, from just after its `---` to just before the next), plus the
 step's `first_line` / `last_line` in it (0-based, inclusive), which the panel highlights.
-A row inside a called sequence gets that sequence's document; every row an `Indexed` step
-expands into highlights the authored `Indexed` block. Line positions come from
+`StepSource.highlights` is False when nothing is highlighted. A row inside a called sequence
+gets that sequence's document; every row an `Indexed` step expands into highlights the
+authored `Indexed` block. Line positions come from
 `yaml.compose_all` nodes; a list item is bounded by the next item's first line, with the blank
 lines and comments in front of it trimmed off. A `Sequence` step's own row shows the *called*
 sequence's whole document with nothing highlighted (`first_line = NO_LINE`), followed by that
-sequence's rows. `recipe_file_text(path)` is the whole file as written, for the toolbar's
+sequence's rows. A call to a sequence no document has, or one already on the chain (the
+parser refuses both), falls back to the call's own lines in the caller and adds no rows. `recipe_file_text(path)` is the whole file as written, for the toolbar's
 recipe preview.
 
 A `StepSource` also carries `python_file`, for the step table's right-click *Open Python
@@ -280,3 +298,7 @@ The authoritative checklist is `step/step.md` §4. On the recipe side:
 - Nested sequences: stage 1 (engine and parser) is done; only-main-runs and the "never called
   from main" warning come with stage 2 (roadmap).
 - The version check is warn-only until the compatibility policy (~v1.0).
+- An `inputs` entry mapping accepts unknown keys: `_input_entry()` checks only `type` and the
+  keys that type needs, so `{type: global, global_name: x, foo: 1}` loads and `foo` is ignored.
+- `HEADER_SINGLE_VALUE` in `recipe_schema.py` is read by nothing; `HeaderSchema` enforces the
+  rule itself.

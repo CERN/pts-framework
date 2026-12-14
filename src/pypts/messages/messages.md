@@ -12,7 +12,8 @@ it. The communication model itself (who talks to whom, why only CORE routes) is 
 `CLAUDE.md` → *Architecture in one screen* (Messaging); the shutdown choreography is in `core/core.md`.
 
 **Status: live contract.** Every message below has a sender and a receiver, except the
-Report link's export pair (`ExportReport` / `ReportExported`, marked **STUB**). Changing a
+Report link's export pair (`ExportReport` / `ReportExported`, marked **STUB**) and
+`SetStdoutEnabled`, which has a sending helper but no caller (*Open items*). Changing a
 message, a union or a field means changing this file in the same commit.
 
 ## Files
@@ -28,7 +29,7 @@ message, a union or a field means changing this file in the same commit.
 | `core_sequencer_communication.py` | `CoreToSequencer` / `SequencerToCore`, `RunSequence`, `ForgetRecipe`, `StopSequencer`, `SequencerStopped` |
 | `core_report_communication.py` | `CoreToReport` / `ReportToCore`, `GenerateReport`, `ExportReport`, `StopReport`, `ReportStopped`, `ReportGenerated`, `ReportExported` |
 | `to_logger_communication.py` | `LoggerControl`: `SetStdoutEnabled`, `SwitchLogFile`, `StartRunLog`, `EndRunLog`, `StopLogger` |
-| `logger_core_communication.py` | `LoggerToCore` — the Logger's `Heartbeat` to CORE, and nothing else |
+| `logger_core_communication.py` | `LoggerToCore` — the Logger's `Heartbeat` to CORE, and nothing else. A plain alias (`LoggerToCore = Heartbeat`), not a union: a second message on this link makes it one |
 | `blocking_messages.py` | `PendingRequests` — the waiting half of a request/response pair; see *Waiting for an answer* |
 
 Every message is a plain **dataclass of plain values**. Each direction has a union type — that
@@ -49,8 +50,8 @@ Every message marked **STUB** here also carries a `NOT SENT YET` comment in the 
 dataclass and again on the branch that receives it. The marker means one specific thing:
 **declared, routed and matched; nothing constructs the message.** Only the Report
 link's export pair (`ExportReport` / `ReportExported`) is in that state today — and
-`ExportReport`'s receiver, `Report.export_report()`, is itself a stub that only logs
-"exporting is not available yet".
+`ExportReport`'s receiver, `Report.export_report()`, is itself a stub that only logs a
+WARNING that exporting is not available yet.
 `SetConfigParameter` left the set in September 2026, when the GUI's Settings dialog started
 sending it. Grep for it to find the set:
 
@@ -69,8 +70,8 @@ same change that starts sending the message.
 
 One class carries every link. It wraps *anything* with `put()` and `get_nowait()`, and that
 is the whole reason one class serves both kinds of boundary: the launcher hands out a
-`multiprocessing.Queue` for HMI ↔ CORE, and CORE hands out plain `queue.Queue` to the
-Sequencer and the Report. No module ever learns which one it holds.
+`multiprocessing.Queue` for HMI ↔ CORE, for Logger → CORE and for the Logger's own queue,
+and CORE hands out plain `queue.Queue` to the Sequencer and the Report. No module ever learns which one it holds.
 
 Nothing blocks. Each module polls its inboxes from an event loop, so `receive()` takes what
 is there at that moment and returns; a message sent between two ticks arrives on the next.
@@ -132,9 +133,9 @@ reaches a union, which is what stops those comments from quietly going stale.
 | `ModuleError(source, severity, message, exception, traceback, operation, error_type)` | EVT | A failure the sender wants CORE to know about. Sent by the two decorators in `utilities/error_handling.py` for what nobody expected, and by `report_error()` / `report_problem()` from a raise site that recognised the failure itself and rated it. `operation` names the method (`"Sequencer.poll_core"`), `error_type` the exception class — strings, because this crosses the pickled link. |
 | `ErrorSeverity` · `ResultType` · `StepOutcome` | — | **Payloads.** Enums and the pickle-safe summary of one executed step. `ErrorSeverity` is a field of `ModuleError`; `ResultType` of `RunFinished`, `SequenceFinished` and `StepOutcome`; `StepOutcome` of `StepFinished`, `StepExecuted` and `RunFinished`. `StepOutcome` carries the step's `inputs`, `outputs` and `expectations` as tuples of `(name, text)` pairs (M-3, `step/step.md` §3.6): text, so it stays pickle-safe whatever a step returned, and pairs rather than a dict because a message is built from plain values, tuples and dataclasses only. `ResultType`'s integer order is load-bearing: a group aggregates to its highest member. |
 | `StepSummary(step_id, step_name, description, depth=0, is_group=False, image_path=None, graph=None)` · `SequenceSummary(sequence_name, steps, image_path=None)` | — | **Payloads**, in `run_events.py`. The rows a frontend draws before a run: `StepSummary` is a field of `SequenceSummary`, which is a field of `RecipeLoaded`. Rows are depth-first over called sequences: a row with `is_group` stands for a `Sequence` step and its own rows follow at `depth + 1`. `image_path` is the step's or sequence's picture, absolute (the recipe parser resolved it) and None when the recipe names none; the file may be missing — the parser warned, and the GUI draws "No image available" (`hmi/gui/gui.md` §18). `graph` is the step's `graph:` recipe key — the name of a live data stream, as written, or None. `image_path` is the only way a picture outside a prompt reaches a frontend: no message carries one during the run. Summaries, not the live `Step` and `Sequence` — those must never cross the HMI boundary. |
-| `RecipeLoaded`, `RunStarted`, `RunFinished`, `SequenceStarted`, `SequenceFinished`, `StepStarted`, `StepFinished` | EVT | Run progress: emitted by the Sequencer and the step layer on every run, forwarded unchanged by CORE to the HMI. CORE also forwards `RunStarted` and `SequenceStarted` to the Report, which needs the run brackets for its folder and its rows. `RunStarted.run_dir` is the run folder the Sequencer made and `run_log_path` the run log inside it (`""` when not made); the HMI client hands the latter to `follow_run_log()`. `RunStarted.keep_open` (default False) is True for the GUI's engineering run, which stays open across passes until `EndRun` (`sequencer/sequencer.md` → *Runs and passes*); its `RunFinished.outcomes` are each step's latest result that was not SKIP, and `result` their verdict. `RecipeLoaded` comes from CORE itself and carries the whole pickle-safe summary of the file — `main_sequence` plus a `SequenceSummary` per sequence holding `StepSummary(step_id, step_name, description)` rows — which is what fills a frontend's sequence chooser and pre-fills its step table. |
+| `RecipeLoaded`, `RunStarted`, `RunFinished`, `SequenceStarted`, `SequenceFinished`, `StepStarted`, `StepFinished` | EVT | Run progress: emitted by the Sequencer and the step layer on every run, forwarded unchanged by CORE to the HMI. CORE also forwards `RunStarted`, `SequenceStarted` and `RunFinished` to the Report, which needs the run brackets for its folder and its rows (the full list of what the Report gets is under *CORE ↔ Report*). `RunStarted(recipe_name, recipe_description, recipe_version="", pypts_version="", metadata_names=(), run_dir="", run_log_path="", keep_open=False)`: `run_dir` is the run folder the Sequencer made and `run_log_path` the run log inside it (`""` when not made); the HMI client hands the latter to `follow_run_log()`. `RunStarted.keep_open` (default False) is True for the GUI's engineering run, which stays open across passes until `EndRun` (`sequencer/sequencer.md` → *Runs and passes*); its `RunFinished.outcomes` are each step's latest result that was not SKIP, and `result` their verdict. `RecipeLoaded` comes from CORE itself and carries the whole pickle-safe summary of the file — `main_sequence` plus a `SequenceSummary` per sequence holding `StepSummary(step_id, step_name, description)` rows — which is what fills a frontend's sequence chooser and pre-fills its step table. |
 | `StepExecuted(outcome, step_type, inputs, outputs, started_at, duration_s, group_path="")` | EVT | The rich sibling of `StepFinished`, emitted by `Step.run()` right after it: everything the Report writes about one executed step, including the resolved inputs, the judged outputs, the measured duration and `group_path` — the sequences it ran inside, `Main/PowerCycle`. **Engine-internal**: it rides Sequencer→CORE and CORE→Report only, two links that never leave the Core process — it must never join the HMI unions, whose flat `StepOutcome` is the projection that crosses the boundary. |
-| `UserPromptRequest/Response`, `UserTextRequest/Response`, `UserPathRequest/Response` | EVT | The three questions the engine asks the operator, joined by a `request_id` the asker generates. All three are live end to end: `UserInteractionStep` asks the first (a choice between the recipe's buttons), `UserWriteStep` the second (a line of typed text), `UserLoadingStep` the third — `UserPathRequest(request_id, message, select, image_path)` with `select` `"file"` or `"folder"` (always lowercase), answered by `UserPathResponse(request_id, path)`, `path` None if declined. The frontend hooks are `HmiClient.ask_user_path()` (the default declines with a WARNING) and `answer_user_path()`. There is deliberately **no message for a particular question** — an earlier `SerialNumberRequest` hard-coded one, so the engine fetched the serial number of the unit under test whether or not the recipe wanted one. Asking is the recipe's job. |
+| `UserPromptRequest/Response`, `UserTextRequest/Response`, `UserPathRequest/Response` | EVT | The three questions the engine asks the operator, joined by a `request_id` the asker generates. All three are live end to end: `UserInteractionStep` asks the first (a choice between the recipe's buttons: `UserPromptRequest(request_id, message, options=(), image_path=None)`, answered by `UserPromptResponse(request_id, choice)`), `UserWriteStep` the second (a line of typed text: `UserTextRequest(request_id, message, image_path=None)`, answered by `UserTextResponse(request_id, text)`; `choice` and `text` are None if declined), `UserLoadingStep` the third — `UserPathRequest(request_id, message, select, image_path)` with `select` `"file"` or `"folder"` (always lowercase), answered by `UserPathResponse(request_id, path)`, `path` None if declined. The frontend hooks are `HmiClient.ask_user_path()` (the default declines with a WARNING) and `answer_user_path()`. There is deliberately **no message for a particular question** — an earlier `SerialNumberRequest` hard-coded one, so the engine fetched the serial number of the unit under test whether or not the recipe wanted one. Asking is the recipe's job. |
 | `PassStarted(pass_number)` · `PassFinished(pass_number, result, outcomes=())` · `RunEnding()` | EVT | An engineering run's passes and its end, sent by the Sequencer for a `keep_open` run only - an ordinary run sends none of them. `PassStarted` follows `RunStarted` at once for pass 1 and opens every later pass; `PassFinished` closes a pass (its own verdict and real steps) and the run stays open; `RunEnding` says the run is closing - its whole teardown runs now, then `RunFinished`. CORE forwards all three to the HMI, and `PassStarted` and `RunEnding` to the Report as well (the `pass` of the rows that follow); behind `PassFinished` it asks the Report for a preview (`GenerateReport`). Hooks `show_pass_started()`, `show_pass_finished()`, `show_run_ending()`. |
 | `EndRun()` | CMD | Close the open engineering run: its teardown, its devices, its final report. Defined in `run_events.py` because it rides two links, like `StopSequence`: the GUI's End run button sends it (`HmiClient.end_run()`) and CORE relays the same object to the Sequencer. Asked during a pass, the run ends after it; with no engineering run open it does nothing. Confirmed by `RunEnding`, then `RunFinished`. **GUI only.** |
 | `RunPaused(step_name, position, total)` · `RunResumed()` | EVT | The operator's hold, confirmed. `RunPaused` is sent by the Sequencer when the hold actually **begins** — after the step that was running when Pause was pressed has finished — and names the main step the run is held before (`position`/`total` count main steps, 1-based). `RunResumed` is sent when a hold ends, by `ResumeSequence` or by `StopSequence`; never without a `RunPaused` before it. Never sent for teardown, which always runs straight through. CORE relays both to the HMI only — the Report does not record holds. |
@@ -200,7 +201,10 @@ in the Sequencer:
   `pending.return_caller(request_id, value)`; `False` means nobody was waiting and is logged.
 
 `wait()` polls every `POLL_INTERVAL_S` (0.1 s) so an operator's Stop is honoured while a
-question is on screen, gives up after `DEFAULT_TIMEOUT_S` (300 s), and always cancels its slot.
+question is on screen, gives up after `DEFAULT_TIMEOUT_S` (300 s; the constructor's
+`timeout_s`, or `wait()`'s own `timeout_s` for one request), and always cancels its slot.
+`wait()` on a `request_id` never `start()`ed raises `KeyError`. `cancel(request_id)` forgets a
+request and is idempotent.
 A timeout, an abort and a declined question all return `None` — deliberately the same to the
 asker. **The thread that calls `wait()` must never be the one draining the inbox**, or the
 answer cannot arrive.
@@ -209,7 +213,7 @@ answer cannot arrive.
 
 | `LoggerControl` (5) | Meaning |
 |---|---|
-| `SetStdoutEnabled(enabled)` | The Logger owns the console handler, so console echo is an application-wide message, not a local handler change. |
+| `SetStdoutEnabled(enabled)` | The Logger owns the console handler, so console echo is an application-wide message, not a local handler change. Its helper is `log.set_stdout_logging_enabled()`, which nothing in `src/` calls: the launcher starts the Logger with echo off and nothing turns it on (*Open items*). |
 | `SwitchLogFile(log_file_path)` | Close the run log and carry on in a new file. Sent by the GUI (through `log.switch_log_file()`) when the operator unloads the recipe; the sender picks the path. Queued, so every record already on the queue lands in the old file. If the new file cannot be opened, the Logger keeps the old one and says so on stderr and, at ERROR, in that old file. While a run log is open it moves the remembered session log instead, and `EndRunLog` returns there. |
 | `StartRunLog(log_file_path)` | Carry on in a run's own log, inside its run folder. Sent by the Sequencer (through `log.start_run_log()`) before `RunStarted`. The Logger remembers the file it was writing - the session log, wherever an unload has put it - and returns to it on `EndRunLog`. The sender's `get_log_path()` does not change. |
 | `EndRunLog()` | Close the run log and carry on in the remembered session log, appending. Sent by the Sequencer (`log.end_run_log()`) after the run summary and before `RunFinished`. Without a run log open it changes nothing. |
@@ -228,6 +232,9 @@ answer cannot arrive.
 These are the things to settle when the message layer is revisited — the roadmap remains the
 authority on when.
 
+- **`SetStdoutEnabled` has no production sender.** `log.set_stdout_logging_enabled()` is
+  called only by tests; the launcher hard-codes echo off (`launcher/startup.py`). Either a
+  frontend starts sending it, or the message and its helper go.
 - **A configuration change is not propagated.** `SetConfigParameter` is answered with
   `ConfigParameterResult`; a process that already read a value keeps it until the next
   start, by decision.

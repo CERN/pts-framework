@@ -546,8 +546,9 @@ class PtsMainWindow(QMainWindow):
         self.engineering_action = edit_menu.addAction("Engineering Mode")
         self.engineering_action.setCheckable(True)
         self.engineering_action.setToolTip(
-            "Pick steps in the table and press Space to run only those (no report), "
-            "or untick steps to leave them out of a Start. Not during a run."
+            "Pick steps in the table and press Space to run only those, or untick steps "
+            "to leave them out of a Start. Every pass adds to one run, closed by End run. "
+            "Not during a run."
         )
         edit_menu.addSeparator()
         self.settings_action = edit_menu.addAction("Settings")
