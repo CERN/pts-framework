@@ -32,7 +32,14 @@ from pathlib import Path
 from uuid import UUID
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QKeySequence, QMouseEvent, QShortcut
+from PySide6.QtGui import (
+    QCloseEvent,
+    QDesktopServices,
+    QIcon,
+    QKeySequence,
+    QMouseEvent,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsOpacityEffect,
@@ -126,6 +133,9 @@ _DOCUMENTATION_URL = "https://cern.github.io/pts-framework/"
 RECIPE_CREATOR_MODULE = "pypts.helper_applications.recipe_creator"
 #: Edit > Recipe Editor v2: the editor laid out like this window, to compare with the Creator.
 RECIPE_EDITOR_V2_MODULE = "pypts.helper_applications.recipe_editor"
+#: What View > HAL Monitor starts: pyhal's monitor window, on the HAL's default port - the
+#: port CORE's HAL link uses. A string too: the GUI imports nothing of pyhal.
+HAL_MONITOR_MODULE = "pyhal.monitor"
 
 #: Added to the window title while engineering mode is on, so the taskbar
 #: shows it too.
@@ -211,6 +221,23 @@ FOLD_ALL_TEXT = "Fold all"
 UNFOLD_ALL_TEXT = "Unfold all"
 
 
+def set_application_icon(app: QApplication) -> None:
+    """
+    The CERN logo as the icon of every window the GUI opens.
+
+    On Windows the taskbar groups a window under its process's application ID, which for
+    a Python program is python.exe's - and shows python.exe's icon - unless the process
+    names one of its own. Naming it is what makes the taskbar show the logo too.
+    """
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CERN.pypts")
+    pixmap = load_cern_logo_pixmap()
+    if pixmap is not None:
+        app.setWindowIcon(QIcon(pixmap))
+
+
 def _nothing_to_disconnect() -> None:
     """Stands in for the OS theme sync's disconnect when the theme is fixed."""
 
@@ -257,6 +284,7 @@ def gui_main(
 
     init_logging(log_queue, log_level, log_file_path)
     app = QApplication(sys.argv)
+    set_application_icon(app)
     gui = GUI(to_core, from_core)
     gui.show()
     # A second `pypts` brings this window forward instead of opening another.
@@ -537,6 +565,11 @@ class PtsMainWindow(QMainWindow):
         self.full_screen_action = view_menu.addAction("Full Screen")
         self.full_screen_action.setCheckable(True)
         self.full_screen_action.setShortcut(QKeySequence("F11"))
+        view_menu.setToolTipsVisible(True)
+        self.hal_monitor_action = view_menu.addAction("HAL Monitor")
+        self.hal_monitor_action.setToolTip(
+            "The HAL server's window: the bench's devices, their panels and the HAL log."
+        )
 
         about_menu = menu_bar.addMenu("About")
         about_menu.setToolTipsVisible(True)
@@ -643,9 +676,9 @@ class GUI(HmiClient):
         #: The file of the recipe CORE last confirmed loading - what Edit > Edit
         #: Recipe opens. None until a recipe has loaded.
         self._loaded_recipe_path: str | None = None
-        #: Recipe Creators started from here. Held only so a handle is not
-        #: collected while its window is open; never waited on, never stopped.
-        self._recipe_creator_processes: list[subprocess.Popen] = []
+        #: Tools started from here (the recipe editors, the HAL monitor). Held only so a
+        #: handle is not collected while its window is open; never waited on, never stopped.
+        self._tool_processes: list[subprocess.Popen] = []
 
         #: Set by open_recipe_and_start(): start a sequence the moment the recipe
         #: it asked for has loaded. `_sequence_to_start` None means the main one.
@@ -775,6 +808,7 @@ class GUI(HmiClient):
         )
         self.window.edit_recipe_action.triggered.connect(self.open_recipe_creator)
         self.window.edit_recipe_v2_action.triggered.connect(self.open_recipe_editor_v2)
+        self.window.hal_monitor_action.triggered.connect(self.open_hal_monitor)
         self.window.engineering_action.toggled.connect(self.set_engineering_mode)
         self.window.unload_recipe_action.triggered.connect(
             lambda _checked=False: self.unload_recipe()
@@ -1592,6 +1626,21 @@ class GUI(HmiClient):
         command = [sys.executable, "-m", module]
         if self._loaded_recipe_path is not None:
             command.append(self._loaded_recipe_path)
+        self._start_tool(command, title, operation)
+
+    @catch_and_report_errors()
+    def open_hal_monitor(self) -> None:
+        """
+        View > HAL Monitor: start pyhal's monitor window (`python -m pyhal.monitor`) as a
+        process of its own, as the recipe editors are started. It only connects, never
+        starts a HAL: with none running its boxes are grey until one answers. Each click
+        opens a window; closing pypts leaves them open.
+        """
+        command = [sys.executable, "-m", HAL_MONITOR_MODULE]
+        self._start_tool(command, "HAL Monitor", "open_hal_monitor")
+
+    def _start_tool(self, command: list[str], title: str, operation: str) -> None:
+        """Start `command` as a process of its own, never waited on; a failure is a WARNING."""
         try:
             process = subprocess.Popen(command)
         except OSError as error:
@@ -1602,7 +1651,7 @@ class GUI(HmiClient):
                 operation=operation,
             )
             return
-        self._recipe_creator_processes.append(process)
+        self._tool_processes.append(process)
         log.info("The %s was opened.", title)
         log.debug("%s started (pid %d): %s", title, process.pid, command)
 

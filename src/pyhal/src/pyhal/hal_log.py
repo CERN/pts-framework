@@ -1,5 +1,5 @@
 """
-The HAL server's own log file (spec §9, D16): plain Python logging, standard library only.
+The HAL server's own log file: plain Python logging, standard library only.
 
 One record per line, `;`-separated: the time to the millisecond, the level name, the logger
 name, the message. A record whose message runs over several lines (a traceback) continues on

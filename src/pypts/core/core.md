@@ -113,7 +113,7 @@ boundary. CORE builds the four in-process links itself (plain `queue.Queue`, nam
     `stop_core()` — and the watchdog): `close_at_once()` closes the HAL link, then sends the
     stop to every module still running, waits for nothing, and leaves; `join_submodules()` does
     not join (the threads are daemons, a Sequencer thread may be stuck in a step). The HAL
-    link's close runs on CORE's own thread, before the Stops (spec §6.4: a send handed to a
+    link's close runs on CORE's own thread, before the Stops (a send handed to a
     daemon thread could die unsent). Overtaking an orderly close, it stops whatever is left.
     With nothing left running (the launcher after an orderly close) it only closes the HAL
     link — idempotent, so after an orderly close it does nothing — and lets CORE leave, DEBUG
@@ -142,8 +142,7 @@ boundary. CORE builds the four in-process links itself (plain `queue.Queue`, nam
 ## The HAL link
 
 `hal_link.py`'s `HalLink(log_level, *, show_window, port=DEFAULT_PORT)` is the connection to
-the HAL server (spec `docs/superpowers/specs/2026-11-04-hal-server-design.md` §6.1, §6.2,
-§6.4, §9). It reads no configuration itself: the level and `show_window` are given to it.
+the HAL server. It reads no configuration itself: the level and `show_window` are given to it.
 
 CORE makes it in `Core.__init__` as `self.hal_link`, with `log_level` (from `core_main()`,
 default `DEFAULT_LOG_LEVEL`) and `hal.show_window` (`hal_show_window_from_config()`; with no
@@ -175,7 +174,7 @@ connect (`sequencer/sequencer.md`).
   the HAL's log file and the window at DEBUG. The thread never raises.
 - **`_sink(level, message)`** is the `log_sink`: each record of the HAL's log is logged on
   `pypts.core.hal_link` at its own level as `HAL: <message>` (`logger/logging_rules.md` §6).
-- **`close()`** — the close of spec §6.4, on the calling thread, idempotent, never raises: it
+- **`close()`** — the close, on the calling thread, idempotent, never raises: it
   joins a connect still running at most `CLOSE_WAIT_S` (5 s, under the frontend's 15 s limit
   for a silent CORE); connected → `HalClient.close()`, which ends the scope, closes the long
   connection and, on a short connection, sends `shutdown` to a HAL this link started or else

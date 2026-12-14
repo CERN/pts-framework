@@ -1,6 +1,6 @@
 """
 `python -m pyhal`: run a HAL server, or tell a running one to close its devices or to stop
-(spec §11).
+.
 
 Serving (`--bench FILE`): start the log file, read the bench, install the exit handlers, bind
 and serve until the server has exited. The port taken is exit code EXIT_PORT_IN_USE.
@@ -21,7 +21,7 @@ the `close_all` before it is what reports the devices not torn down). Each waits
 answers, prints `Not torn down: <names>` or `Every device was torn down.`, and exits with
 EXIT_OK, EXIT_NOT_TORN_DOWN, or EXIT_NO_HAL when no HAL answered.
 
-**The exit handlers** (spec §6.5). Ctrl+C (SIGINT), Ctrl+Break (SIGBREAK), SIGTERM and SIGHUP,
+**The exit handlers**. Ctrl+C (SIGINT), Ctrl+Break (SIGBREAK), SIGTERM and SIGHUP,
 where they exist, and on Windows the console's close, logoff and shutdown events, all call
 `request_exit()` - the first one only; a second Ctrl+C does nothing, so it cannot cut the
 teardown short. A signal handler does nothing else, as request_exit() is safe there. The
@@ -39,6 +39,7 @@ what does.
 """
 
 import argparse
+import configparser
 import logging
 import os
 import signal
@@ -266,8 +267,9 @@ def serve(
     log_path = start_log_file(log_dir, level)
     try:
         hal = HalServer(bench, port, nonce=nonce, log_path=str(log_path))
-    except (OSError, ValueError, DriverError) as exc:
-        # configparser's errors are ValueErrors; a driver of the old package a DriverError.
+    except (OSError, ValueError, configparser.Error, DriverError) as exc:
+        # A file without a section header is a configparser.Error (not a ValueError); a driver
+        # of the old package a DriverError.
         text = f"The bench file '{bench}' could not be read: {exc}"
         log.error("%s", text)
         print(text, file=sys.stderr)
@@ -405,7 +407,7 @@ def ask(port: int, *, stop: bool) -> int:
                 return EXIT_NO_HAL
             case _:
                 messages.unhandled(first)
-        # No deadline on an answer (D57): a close ladder takes as long as it takes.
+        # No deadline on an answer: a close ladder takes as long as it takes.
         sock.settimeout(None)
         answer = _exchange(sock, stream, messages.CloseAll())
         match answer:

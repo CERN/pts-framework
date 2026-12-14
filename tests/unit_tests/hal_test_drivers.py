@@ -8,6 +8,7 @@ driver process.
 """
 
 import ctypes
+import logging
 import os
 import threading
 import time
@@ -229,3 +230,16 @@ class BigResultDriver(Other):
 
     def big(self, megabytes):
         return "x" * (megabytes * 1024 * 1024)
+
+
+class LibraryLevelDriver(Other):
+    """Answers the level a named logger has in the driver process."""
+
+    def connect(self, config):
+        pass
+
+    def teardown(self):
+        pass
+
+    def library_level(self, name):
+        return logging.getLogger(name).level

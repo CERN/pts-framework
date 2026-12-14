@@ -4,10 +4,15 @@ The HAL wire messages: one frozen dataclass per message, two unions, two kind ta
 Kinds are the snake_case of the request (`open`, `call`, ...) and, for answers, `hello`,
 `opened`, `result`, ... Requests and answers have separate tables, so `info` names `Info` in
 one and `DeviceInfo` in the other. Field names are the wire field names.
+
+A field added after the first release gets a default, so a message from an older peer that
+lacks it still builds; a received field this side does not know is dropped (`known_fields()`).
+Together they let a client and a HAL of different versions work together when only fields
+were added.
 """
 
 import importlib.metadata
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, field, fields
 from types import UnionType
 from typing import Any, Never, NoReturn, get_args, get_origin
 
@@ -85,8 +90,9 @@ class Opened:
     device_type: str
     operations: list[str]
     #: One description per operation, in the order of `operations`: name, doc, returns,
-    #: parameters (base_driver.describe_operations()).
-    signatures: list[dict[str, Any]]
+    #: parameters (base_driver.describe_operations()). Added 2026-12-02; empty from a HAL
+    #: older than that.
+    signatures: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -207,8 +213,8 @@ def hal_version() -> str:
 def build(table: dict[str, type], kind: str, /, **fields_given: Any) -> Any:
     """
     Build the message of `kind` from `table`. An unknown kind, an unknown field, a missing
-    field or a field of the wrong type raises ValueError, before anything is encoded.
-    `table` and `kind` are positional-only, so a field may be called either.
+    field without a default or a field of the wrong type raises ValueError, before anything
+    is encoded. `table` and `kind` are positional-only, so a field may be called either.
     """
     message_class = table.get(kind)
     if message_class is None:
@@ -217,13 +223,39 @@ def build(table: dict[str, type], kind: str, /, **fields_given: Any) -> Any:
     unknown = sorted(set(fields_given) - wanted)
     if unknown:
         raise ValueError(f"{kind}: unknown field(s) {unknown}")
-    missing = sorted(wanted - set(fields_given))
+    required = set()
+    for message_field in fields(message_class):
+        if message_field.default is MISSING and message_field.default_factory is MISSING:
+            required.add(message_field.name)
+    missing = sorted(required - set(fields_given))
     if missing:
         raise ValueError(f"{kind}: missing field(s) {missing}")
-    for field in fields(message_class):
-        if not _matches(field.type, fields_given[field.name]):
-            raise ValueError(f"{kind}: field {field.name!r} has the wrong type")
+    for message_field in fields(message_class):
+        if message_field.name not in fields_given:
+            continue
+        if not _matches(message_field.type, fields_given[message_field.name]):
+            raise ValueError(f"{kind}: field {message_field.name!r} has the wrong type")
     return message_class(**fields_given)
+
+
+def known_fields(
+    table: dict[str, type], kind: str, fields_given: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """
+    The fields of a received `kind` that this side knows, and the names of those it does not
+    (sorted): a newer peer's added fields, dropped before build(). An unknown kind keeps every
+    field, so build() refuses the kind itself.
+    """
+    message_class = table.get(kind)
+    if message_class is None:
+        return dict(fields_given), []
+    wanted = {message_field.name for message_field in fields(message_class)}
+    kept = {}
+    for name, value in fields_given.items():
+        if name in wanted:
+            kept[name] = value
+    unknown = sorted(set(fields_given) - wanted)
+    return kept, unknown
 
 
 def _matches(annotation: Any, value: Any) -> bool:

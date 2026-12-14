@@ -1,10 +1,10 @@
 """
-The HAL client: what test code and scripts use to reach the HAL server (spec §6.1, §6.3, §7.5).
+The HAL client: what test code and scripts use to reach the HAL server.
 
 One client per process, the process's client: connect() makes it, starting a HAL when none
 answers (connect_only() never starts one). It holds the **long connection** test code uses and
 a beat thread (`HAL beat`) that sends `beat` every CLIENT_BEAT_S, so the HAL does not take an
-idle client for a frozen one (D53).
+idle client for a frozen one.
 
 **Connect or start** (§6.2): connect() tries the port. A `hello` → the client compares the
 version and the bench (path and SHA-256) and warns on a difference. An `error` instead (a HAL
@@ -17,7 +17,7 @@ bind and exits; both connect to the first). With `show_window` the HAL is starte
 monitor never starts a HAL (user decision 2026-11-24). A started HAL's stdout and stderr go to
 STARTUP_FILE in the log folder; a start that fails or times out quotes the tail of what the HAL
 wrote to its file. A connect on
-another thread (PyPTS's CORE, spec §6.2 step 8) is announced with connect_pending(): run_scope()
+another thread (PyPTS's CORE) is announced with connect_pending(): run_scope()
 waits for it, at most CONNECT_WAIT_S, until connect()/connect_only() returns or raises.
 note_unavailable(reason) is for a start that will make no connect: the reason is what
 get_device() raises, and a pending connect is over. start_hal() is
@@ -31,12 +31,12 @@ half-close it without reading the answer. All on the calling thread. A connect t
 an unclosed client whose close sent `shutdown` first waits for that HAL to exit.
 
 Two locks on the long connection (§7.5). The **request lock** is held by whoever sends a
-request until its answer arrives (D18: one request outstanding, threads take turns); the
+request until its answer arrives (one request outstanding, threads take turns); the
 thread that sent a request reads its answer itself, since the HAL sends nothing unprompted.
 The **write lock** is held for one line only: by a request's send, and by the beat thread,
 which never takes the request lock, so beats go on during a long call. Lock order: request
 lock, then the module lock (the fence), then the write lock; nothing takes them the other way.
-There is no client-side deadline on an answer (D57): a wait ends with the answer or with the
+There is no client-side deadline on an answer: a wait ends with the answer or with the
 connection closing. A send or a wait ended by anything else (KeyboardInterrupt) closes the
 connection: its answer, unread, would be taken by the next request.
 
@@ -76,12 +76,12 @@ from pyhal.protocol import codec, messages
 
 log = logging.getLogger(__name__)
 
-#: The port every client and the HAL use unless told otherwise (D56). Below 32768, so it is
+#: The port every client and the HAL use unless told otherwise. Below 32768, so it is
 #: outside the ranges Linux (32768-60999) and Windows (49152-65535) hand out as temporary
 #: ports and Windows reserves in blocks for Hyper-V/WSL; above 1024, so no admin rights.
 DEFAULT_PORT = 29555
 
-#: How often the beat thread sends `beat` on the long connection (D53).
+#: How often the beat thread sends `beat` on the long connection.
 CLIENT_BEAT_S = 1.0
 
 #: The longest wait for the long connection's `hello` (and, with connect(), for a HAL to start).
@@ -91,7 +91,7 @@ HAL_START_TIMEOUT_S = 15.0
 SHORT_CONNECT_TIMEOUT_S = 1.0
 
 #: How long connect() waits for a HAL that is shutting down to free the port: above a few
-#: close ladders (about 50 s each, spec §7.6).
+#: close ladders (about 50 s each).
 HAL_SHUTDOWN_WAIT_S = 120.0
 
 #: How often connect() tries the port again, while a HAL starts or shuts down.
@@ -160,7 +160,7 @@ class HalClient:
     ) -> None:
         #: What the HAL said when this client connected.
         self.hello = hello
-        #: Whether this client started the HAL it is connected to (D38).
+        #: Whether this client started the HAL it is connected to.
         self.started_hal = started_hal
         #: The port of the HAL, on 127.0.0.1.
         self.port = port
@@ -185,7 +185,7 @@ class HalClient:
 
     def send(self, kind: str, /, **fields: Any) -> messages.HalToClient:
         """
-        One request and its answer, in plain Python (D30): `send("close_all")`,
+        One request and its answer, in plain Python: `send("close_all")`,
         `send("call", device="psu1", operation="output_off", args=[], kwargs={})`.
 
         A misspelt kind or field, or a field of the wrong type, raises ValueError before
@@ -201,7 +201,7 @@ class HalClient:
 
     def close(self) -> None:
         """
-        The close (spec §6.4), the same for `with`, an explicit call and the `atexit`:
+        The close, the same for `with`, an explicit call and the `atexit`:
         (1) end the scope - the counter raised, no per-device closes - and close the long
         connection; (2) on a short connection, send `shutdown` if this client started the
         HAL, else `close_all`, half-close and close without reading the answer. Nothing
@@ -282,7 +282,7 @@ class HalClient:
 
         Anything else that ends the send or the wait (KeyboardInterrupt: Ctrl+C interrupts
         the recv on Linux) closes the connection before it is passed on: the answer may still
-        be on its way, and with no request ids (D18) the next request would take it as its own.
+        be on its way, and with no request ids the next request would take it as its own.
         """
         what = _what(message)
         data = _encode_request(message, what)
@@ -419,7 +419,7 @@ class HalClient:
     def _send_parting_request(self) -> None:
         """
         The close's step (2): one request on a short connection, not waited for. The HAL
-        finishes a `close_all` it has read even after the client has gone (D47); `hello` is
+        finishes a `close_all` it has read even after the client has gone; `hello` is
         read before sending, and the half-close keeps the request from being lost to a reset.
 
         `shutdown` goes only to the HAL this client started: the short connection's `hello`
@@ -530,9 +530,9 @@ class HalClient:
 
 class LogTail:
     """
-    Follows the HAL's log file and passes each new record to `sink(levelno, message)` (spec
-    §9): the level from the record's level name (`TRACE` = 5 included; a name logging does not
-    know is INFO), the message as written after `time;level;name;`, its continuation lines
+    Follows the HAL's log file and passes each new record to `sink(levelno, message)`: the
+    level from the record's level name (`TRACE` = 5 included; a name logging does not know is
+    INFO), the message as written after `time;level;name;`, its continuation lines
     joined by "\n".
 
     start() notes the file's size: only what is written after it is passed - or, with
@@ -742,7 +742,7 @@ class _Fence:
 
 _state_lock = threading.Lock()
 _client: HalClient | None = None
-#: Why the last connect failed: what get_device() reports when there is no client (D21).
+#: Why the last connect failed: what get_device() reports when there is no client.
 _connect_problem: str | None = None
 #: Set when no connect is pending (the state at import); connect_pending() clears it, and a
 #: connect()/connect_only() that returns or raises, or note_unavailable(), sets it again.
@@ -787,7 +787,7 @@ def _open_connection(
         if line is None:
             raise DriverError(f"What answered on 127.0.0.1:{port} closed without a hello.")
         first = codec.decode(line, messages.HAL_KINDS)
-        # No client-side deadline after the handshake (D57).
+        # No client-side deadline after the handshake.
         sock.settimeout(None)
     except (OSError, codec.MalformedLine) as exc:
         stream.close()
@@ -876,7 +876,7 @@ def connect(
 ) -> HalClient:
     """
     Connect to the HAL server on 127.0.0.1:<port>, or start one for the bench file `bench`
-    (spec §6.2), and make the client the process's client. With `scope` (a script) a scope
+, and make the client the process's client. With `scope` (a script) a scope
     is opened too; PyPTS passes scope=False. The close is registered with `atexit`, so a
     script that never closes still runs it; close() unregisters it.
 
@@ -1078,7 +1078,7 @@ def _start_hal(
     """
     Start a HAL - with `show_window`, one that opens its monitor window (`--window`) - and
     connect to it. `started_hal` is whether the connection's `hello` echoes this start's nonce:
-    a HAL another starter started first answers with its own (D38). Raises DriverError.
+    a HAL another starter started first answers with its own. Raises DriverError.
     """
     hal_client, nonce = _start_and_connect(
         bench_path, port, log_level, log_dir, window=show_window
@@ -1253,7 +1253,7 @@ def _startup_tail(path: Path, offset: int) -> str:
 
 
 def _compare_hello(hello: messages.Hello, bench_path: str, port: int) -> None:
-    """Warn when the HAL is not what this client expects (spec §6.2 step 2)."""
+    """Warn when the HAL is not what this client expects."""
     own_version = messages.hal_version()
     if hello.version != own_version:
         log.warning(
@@ -1358,7 +1358,7 @@ def _pass_fence(fence: _Fence) -> None:
 @contextlib.contextmanager
 def run_scope() -> Iterator[None]:
     """
-    A run's devices (D42): get_device() works inside it, and on exit each device it asked
+    A run's devices: get_device() works inside it, and on exit each device it asked
     for is closed, newest first, each close waiting for its answer. The exit never raises;
     a close that fails is logged as a WARNING. It does not nest: inside an active scope (a
     script's connect() scope, or another run_scope()) it raises DriverError and changes nothing.
@@ -1506,7 +1506,7 @@ def device_info(device: Device) -> DeviceInfo:
 
 
 def close_device(device: Device) -> None:
-    """Close one device on the HAL (D55). Its next request opens it again (D44)."""
+    """Close one device on the HAL. Its next request opens it again."""
     answer = device._client._request(
         messages.Close(device._name), _Fence(device._name, device._scope, record=False)
     )

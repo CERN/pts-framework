@@ -360,7 +360,7 @@ class Core:
         self.hmi_heartbeat = HeartbeatManager(self.to_hmi, CORE)
 
         #: The connection to the HAL server, where the run's devices are. Started
-        #: by start(), closed by both closes (spec §6.4). With PYPTS_HAL=off (the
+        #: by start(), closed by both closes. With PYPTS_HAL=off (the
         #: test suite) it makes no connect.
         self.hal_link = HalLink(log_level, show_window=hal_show_window_from_config())
 
@@ -552,7 +552,7 @@ class Core:
             case SequencerStopped():
                 self.modules[SEQUENCER].running = False
                 # The orderly close's next steps: the run is over, so the HAL
-                # gets the close (spec §6.4); then the Report, now that the
+                # gets the close; then the Report, now that the
                 # stopped run's tail is all in its queue.
                 if self.shutting_down:
                     self.hal_link.close()
@@ -1110,7 +1110,7 @@ class Core:
         The crash close: the HAL link is closed, then every module still running
         is told to stop in one go, and CORE leaves without waiting for any answer.
 
-        The HAL before the Stops (spec §6.4), on this thread: closing the long
+        The HAL before the Stops, on this thread: closing the long
         connection keeps a teardown step still running from reopening a device
         behind the `close_all`, and a close handed to a daemon thread could die
         unsent. It is idempotent, so it runs on the early return too - after an

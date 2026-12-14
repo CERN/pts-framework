@@ -14,7 +14,7 @@ public methods, nothing more.
 `close` on *Close device*; each on a short connection of its own (`MonitorLink`). No check is
 made that another client - a PyPTS run - is using the device: a call goes through whatever runs
 (user decision 2026-12-02). Closing the panel sends nothing: the device stays open as the last
-call left it (D36); *Close device* runs its teardown (a PSU's outputs go off), and the next
+call left it; *Close device* runs its teardown (a PSU's outputs go off), and the next
 call opens it again.
 
 **Threads.** As in window.py: every link call runs on a worker `threading.Thread`, which
@@ -362,7 +362,7 @@ class DevicePanel(QWidget):
         return self._closed
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt's name
-        """Sends nothing: the device stays open as the last call left it (D36)."""
+        """Sends nothing: the device stays open as the last call left it."""
         self._closed = True
         event.accept()
 

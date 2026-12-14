@@ -757,3 +757,15 @@ def test_an_unload_during_a_run_log_becomes_the_session_log_to_return_to(tmp_pat
 
     assert [entry["message"] for entry in parse_log(run_file)] == ["still the run"]
     assert [entry["message"] for entry in parse_log(second)] == ["after the run"]
+
+
+def test_init_logging_quiets_the_noisy_libraries(pristine_root_logger):
+    """paramiko, matplotlib and PIL log at WARNING and above, whatever the run's level."""
+    saved = {name: logging.getLogger(name).level for name in log_module.QUIET_LIBRARIES}
+    try:
+        init_logging(queue_module.Queue(), level=logging.DEBUG)
+        for name in ("paramiko", "matplotlib", "PIL"):
+            assert logging.getLogger(name).level == logging.WARNING
+    finally:
+        for name, level in saved.items():
+            logging.getLogger(name).setLevel(level)

@@ -116,8 +116,8 @@ console: load, run, print each step, exit.
 
 - **Spawn.** Callers must create `Pts` / call `open_gui()` under `if __name__ == "__main__":`.
 - **Logging.** `start_engine()` calls `init_logging()` in the caller's process, which replaces
-  the root logger's handlers. `close()` and `open_gui()` put back the handlers and level they
-  found.
+  the root logger's handlers, and sets the levels of `QUIET_LIBRARIES` (paramiko, matplotlib,
+  PIL) to WARNING. `close()` and `open_gui()` put back the handlers and levels they found.
 - **The HAL.** `Pts` starts the same CORE, so it connects to the HAL server at startup, or
   starts one - with its monitor window when `[hal] show_window` is on, also in headless mode -
   and its close sends `shutdown` to a HAL it started, else `close_all` (`core/core.md` → *The

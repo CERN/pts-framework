@@ -343,7 +343,7 @@ def test_the_panel_requests_leave_the_device_open_and_close_device_closes_it(
     link = make_link(hal.port)
     link.open_device("loop1")
     link.call("loop1", "echo", [1], {})
-    # Each request's connection has closed: the device stays open (D36).
+    # Each request's connection has closed: the device stays open.
     _wait_for_connections(hal, 0)
     assert link.status().devices[0]["state"] == "open"
     link.close_device("loop1")

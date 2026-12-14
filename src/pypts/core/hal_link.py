@@ -1,5 +1,5 @@
 """
-CORE's link to the HAL server (spec §6.1, §6.2, §6.4, §9): the connect at startup, the HAL's
+CORE's link to the HAL server: the connect at startup, the HAL's
 log lines re-logged in PyPTS's log, and the close.
 
 start() runs on the calling thread and never waits for the HAL. The switch first: with the
@@ -15,7 +15,7 @@ connect, so run_scope() never waits out CONNECT_WAIT_S for nothing.
 
 The HAL's log lines come back through _sink(), logged here at their own level as `HAL: <text>`.
 
-close() is the close of spec §6.4, on the calling thread: it waits for a connect still running
+close() is the close, on the calling thread: it waits for a connect still running
 at most CLOSE_WAIT_S, then HalClient.close() ends the scope, closes the long connection and
 sends `shutdown` to a HAL this link started, else `close_all`. A connect still running after
 the wait closes its client itself, at once, when it returns. Idempotent; never raises.
@@ -114,7 +114,7 @@ class HalLink:
         self._thread = thread
 
     def close(self) -> None:
-        """The close (spec §6.4), on the calling thread. Idempotent; never raises."""
+        """The close, on the calling thread. Idempotent; never raises."""
         try:
             with self._lock:
                 if self._closed:

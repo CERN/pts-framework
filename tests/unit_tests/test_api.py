@@ -11,6 +11,7 @@ the way the real CORE would. The real processes are in
 tests/functional_tests/test_api.py, which is opt-in.
 """
 
+import logging
 import queue
 import threading
 import time
@@ -22,6 +23,7 @@ import pytest
 from pypts.api import embedding
 from pypts.api.embedding import ApiClient, PtsError, RunResult, StepVerdict, open_gui
 from pypts.launcher import startup
+from pypts.logger.log import init_logging
 from pypts.messages import QueueWrapper
 from pypts.messages.common_messages import (
     ErrorSeverity,
@@ -565,3 +567,18 @@ def test_importing_the_api_does_not_import_qt():
 
     check = "import sys, pypts.api; sys.exit('PySide6' in sys.modules)"
     subprocess.run([sys.executable, "-c", check], check=True)
+
+
+def test_the_host_process_gets_its_library_levels_back():
+    """init_logging() quiets matplotlib in the host's process; the restore undoes it."""
+    library = logging.getLogger("matplotlib")
+    level_before = library.level
+    library.setLevel(logging.DEBUG)
+    try:
+        saved = embedding._save_root_logging()
+        init_logging(queue.Queue())
+        assert library.level == logging.WARNING
+        embedding._restore_root_logging(saved)
+        assert library.level == logging.DEBUG
+    finally:
+        library.setLevel(level_before)

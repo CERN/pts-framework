@@ -137,9 +137,25 @@ def test_read_line_stops_at_the_limit() -> None:
 
 
 def test_decode_refuses_a_field_named_like_builds_parameters() -> None:
-    for line in (b'{"kind":"open","table":1}\n', b'{"kind":"open","device":"d","x":1}\n'):
-        with pytest.raises(MalformedLine):
-            codec.decode(line, CLIENT_KINDS)
+    with pytest.raises(MalformedLine):
+        codec.decode(b'{"kind":"open","table":1}\n', CLIENT_KINDS)
+
+
+def test_decode_drops_a_field_it_does_not_know() -> None:
+    """A newer peer's added field: dropped, the message is built from the rest."""
+    line = b'{"kind":"open","device":"d","added_later":1}\n'
+    assert codec.decode(line, CLIENT_KINDS) == messages.Open("d")
+
+
+def test_decode_takes_an_opened_without_signatures_from_an_older_hal() -> None:
+    line = b'{"kind":"opened","device":"d","device_type":"t","operations":["op"]}\n'
+    assert codec.decode(line, HAL_KINDS) == messages.Opened("d", "t", ["op"], [])
+
+
+def test_build_stays_strict_about_fields_it_does_not_know() -> None:
+    """What this side sends is its own: a misspelt field is a bug, not a newer peer."""
+    with pytest.raises(ValueError, match="unknown field"):
+        messages.build(HAL_KINDS, "opened", device="d", device_type="t", operations=[], x=1)
 
 
 def test_decode_refuses_wrong_field_types() -> None:
@@ -158,7 +174,6 @@ def test_decode_refuses_wrong_field_types() -> None:
             b'{"kind":"opened","device":"d","device_type":"t","operations":[1],"signatures":[]}\n',
             HAL_KINDS,
         ),
-        (b'{"kind":"opened","device":"d","device_type":"t","operations":[]}\n', HAL_KINDS),
         (
             b'{"kind":"opened","device":"d","device_type":"t","operations":[],"signatures":[1]}\n',
             HAL_KINDS,

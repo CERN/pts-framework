@@ -213,7 +213,7 @@ def test_hello_names_the_hal(start_hal, tmp_path):
 
 def test_a_status_only_connection_is_not_a_client(start_hal):
     # The HAL monitor's poll asks only `status`: it must not hide devices left open with no
-    # client using them (D40).
+    # client using them.
     hal = start_hal()
     poller = Client(hal.port)
     assert poller.request("status").clients == 0

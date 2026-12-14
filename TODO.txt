@@ -1,22 +1,47 @@
 todo: 
 
-- Fix the recipe verification tool - in progress
-- Then make proper recipe creation tool - in progress
+- Fix the recipe verification tool
+- Then make proper recipe creation tool
 - Exhaustive Linux/Windows testing
 - How to properly merge and deploy it?
 - Integrate the instrument pool drivers
-
-
-
-
-- Revert the shipped default logging level from TRACE back to INFO before v1.0 (config_template.ini)
-
-Next Steps
-- [x] Make GUI panel fonts bigger - done 2026-12-01 for the step card on the right (run_header.py, every font +2 px); other panels unchanged, say if they should grow too
 - Add graph and media support to the HTML report
-- Check per-module log level filtering for noisy libraries like matplotlib
-- [x] Add protection against launching a second instance
-- [x] Look into an event-driven queue for the core loop 
-- [x] Make engineering mode more explicit in the GUI
 - Add indexed sequence steps
-- [x] Keep sequencer alive and retain step results so steps can be repeated. 
+
+From the implementation status doc (moved 2026-12-14; numbers are its sections):
+
+Try it by hand:
+- Step table: selection tint and greyed rows in both themes, the tick boxes, Space with the focus in the table (status 1.59)
+- On a Windows bench machine: which program opens a .yml and a .py (1.60)
+- stepimage_demo.yml, light and dark: picture sizes, run header layout, placeholder tint (1.62)
+- Recipe Editor v2: the three views, light and dark, with a real recipe (1.65)
+- A real run with showcase_full.yml (asks for the serial); check the two file names in the run folder (1.66)
+- Compare Recipe Creator and Recipe Editor v2, light and dark, on the showcases; decide which stays; try a drag (1.67)
+- Engineering run: Start, Space retests, Stop in a pass, End run; End run button in both themes; preview report between passes (1.108)
+- HAL device panels: run_hal.py, double-click psu1, set a voltage, output on, measure, Close device, a panel open while a recipe runs (1.109)
+- run_hal.py on your own bench.ini, and a PyPTS start that starts its own HAL (1.110)
+- HAL monitor on bench_all_families.ini: resize, double-click each box, pin the log (1.111)
+- View > HAL Monitor, with a HAL running and with none (1.113)
+
+Known bugs and rough edges:
+- TRACE log writes Settings payloads in full, so a secret set through Settings lands in the run log; fix belongs in the message layer (design conversation) (1.54)
+- Old default logs folder (<base>/logs) is no longer written or cleaned up; old files stay until removed by hand (1.57)
+- rc_model._step_problem keeps its own copy of some format checks; duplicate sequence names and main_sequence checked by both the verificator and parse_recipe (1.61)
+- File > New makes a recipe with steps: [], invalid the moment it exists; put one step in the template? (1.65)
+- Card view rebuilds every card on every change, so a typed field loses focus after each committed change (1.65)
+- PyPTS menus have the same 14 px left padding the editor had; widen it in hmi/gui/styles.py too? (1.67)
+- Live graph rescales on every tick, so it cannot be zoomed or panned during a run; consider a 'follow' toggle (1.89)
+- Looking back at a large stream file reads it whole on the GUI thread; hours of high-rate data could freeze the GUI (1.89)
+- sequence_name is not restored when a nested sequence ends, so later report rows group under the inner sequence (1.90)
+- A log-follower notice ('Could not open the run log: ...') joins the last record's filter group and is hidden with it (1.91)
+
+If wanted:
+- Open a step's file at the step's line (needs a configurable editor command, e.g. code -g {file}:{line}) (1.60)
+- Schema field descriptions as tooltips in the Recipe Creator's form; the text is already written (1.61)
+- Instructions as Markdown text in the picture area, declared in the recipe (1.62)
+- on_fail hints: what the operator should check, shown when a step fails (1.62)
+- A plot slot in the picture area, filled from step code (1.62)
+- Show a step's picture when its row is clicked outside a run (preview) (1.62)
+- A countdown in the run header while a Wait step runs (needs the wait time in StepSummary) (1.62)
+- Change a step's type from the form; add, move and delete teardown steps from the toolbar (1.67)
+- Per-step running outside engineering mode, reusing the same open run (1.108)

@@ -701,6 +701,9 @@ def driver_process_main(conn: PipeEnd, driver_path: str, log_level: int) -> None
     root = logging.getLogger()
     root.setLevel(log_level)
     root.addHandler(_ForwardingHandler(channel))
+    # paramiko logs its transport at DEBUG from a thread of its own, between calls: records
+    # that wait in the Pipe until the next call, and block that thread once it is full.
+    logging.getLogger("paramiko").setLevel(logging.WARNING)
     forwarder = _PrintForwarder(channel)
     sys.stdout = cast(TextIO, forwarder)
     sys.stderr = cast(TextIO, forwarder)

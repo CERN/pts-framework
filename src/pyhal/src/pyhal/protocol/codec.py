@@ -7,12 +7,15 @@ receipt, and NaN / Infinity literals are not valid JSON here (they travel tagged
 """
 
 import json
+import logging
 import math
 from dataclasses import fields
 from typing import Any, BinaryIO, NoReturn
 
-from pyhal.protocol.messages import ClientToHal, HalToClient, build, kind_of
+from pyhal.protocol.messages import ClientToHal, HalToClient, build, kind_of, known_fields
 from pyhal.protocol.values import MAX_DEPTH, from_wire, to_wire
+
+log = logging.getLogger(__name__)
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 
@@ -74,7 +77,10 @@ def _too_deep(value: Any) -> bool:
 
 
 def decode(line: bytes, table: dict[str, type]) -> Any:
-    """Decode one line into a message of `table`; MalformedLine on anything wrong."""
+    """
+    Decode one line into a message of `table`; MalformedLine on anything wrong. A field this
+    side does not know (a newer peer's) is dropped and logged at DEBUG.
+    """
     try:
         text = line.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -94,7 +100,10 @@ def decode(line: bytes, table: dict[str, type]) -> Any:
         raise MalformedLine("missing kind")
     try:
         decoded = {name: from_wire(item) for name, item in body.items()}
-        return build(table, kind, **decoded)
+        kept, unknown = known_fields(table, kind, decoded)
+        if unknown:
+            log.debug("Received '%s' with field(s) this side does not know: %s", kind, unknown)
+        return build(table, kind, **kept)
     except (ValueError, TypeError) as error:
         raise MalformedLine(str(error)) from error
 

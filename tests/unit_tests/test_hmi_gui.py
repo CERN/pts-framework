@@ -4498,6 +4498,45 @@ def test_the_edit_menu_starts_each_recipe_tool_on_the_loaded_recipe(
     assert started == [[sys.executable, "-m", module, "C:/recipes/x.yml"]]
 
 
+def test_view_hal_monitor_starts_the_monitor_window(gui, monkeypatch):
+    """No recipe and no port on its command line: the monitor's default is CORE's port."""
+    from pypts.hmi.gui import gui as gui_module
+
+    instance, _outbox, _inbox = gui
+    started: list[list[str]] = []
+
+    def fake_popen(command):
+        started.append(command)
+        return _FakeProcess()
+
+    monkeypatch.setattr(gui_module.subprocess, "Popen", fake_popen)
+    instance._loaded_recipe_path = "C:/recipes/x.yml"
+
+    instance.window.hal_monitor_action.trigger()
+
+    assert started == [[sys.executable, "-m", "pyhal.monitor"]]
+
+
+def test_a_hal_monitor_that_will_not_start_is_reported_not_raised(gui, monkeypatch):
+    from pypts.hmi.gui import gui as gui_module
+
+    instance, _outbox, _inbox = gui
+    reported: list[str] = []
+
+    def failing_popen(command):
+        raise OSError("no such interpreter")
+
+    def fake_report_problem(source, text, **kwargs):
+        reported.append(text)
+
+    monkeypatch.setattr(gui_module.subprocess, "Popen", failing_popen)
+    monkeypatch.setattr(gui_module, "report_problem", fake_report_problem)
+
+    instance.window.hal_monitor_action.trigger()
+
+    assert reported == ["The HAL Monitor could not be started: no such interpreter"]
+
+
 # --------------------------------------------------------------------------
 # Looking back at a step (gui.md §19): a click on a step's name or Result
 # during or after a run puts it in the header and shows the picture it had,

@@ -381,6 +381,13 @@ traces every message twice — once sent, once received (roadmap §1.2), and `co
 TRACE for the duration of the refactor (§1.6). DEBUG leaves the message trace out; heavy
 tracing multiplies what is left. That is the accepted price of being able to reconstruct a run from its log.
 
+**Other people's libraries are not traced.** `init_logging()` sets every logger in
+`QUIET_LIBRARIES` (`logger/log.py`: paramiko, matplotlib, PIL) to `QUIET_LIBRARY_LEVEL`,
+WARNING, whatever level the run has: their DEBUG chatter (matplotlib's font search, paramiko's
+transport) says nothing about the run. A library that floods the log goes on that list. In
+the HAL's driver processes, `pyhal` does the same for paramiko on its own (`pyhal.md` →
+*Logging*).
+
 ---
 
 ## 9. Where this is enforced

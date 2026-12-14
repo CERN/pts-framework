@@ -514,3 +514,13 @@ def test_a_driver_process_ignores_ctrl_c_and_ctrl_break():
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True
     )
     assert completed.stdout.split() == ["True", "True"]
+
+
+def test_paramiko_logs_only_warnings_in_a_driver_process():
+    """Its DEBUG records would wait in the Pipe between calls; WARNING is set at the start."""
+    connection = ConnectionDriver("levels1", "hal_test_drivers.LibraryLevelDriver", {})
+    connection._open()
+    try:
+        assert connection.library_level("paramiko") == logging.WARNING
+    finally:
+        connection._close()

@@ -30,7 +30,7 @@ from typing import Any
 
 from pypts.hmi.hmi_client import HmiClient
 from pypts.launcher import startup
-from pypts.logger.log import log
+from pypts.logger.log import QUIET_LIBRARIES, log
 from pypts.messages import QueueWrapper
 from pypts.messages.common_messages import Heartbeat, ResultType
 from pypts.messages.core_hmi_communication import (
@@ -530,17 +530,27 @@ def open_gui(
         _restore_root_logging(saved_logging)
 
 
-def _save_root_logging() -> tuple[int, list[logging.Handler]]:
+#: What _save_root_logging() keeps: the root's level and handlers, and the level of each of
+#: QUIET_LIBRARIES (init_logging() sets those too).
+SavedLogging = tuple[int, list[logging.Handler], dict[str, int]]
+
+
+def _save_root_logging() -> SavedLogging:
     root = logging.getLogger()
-    return root.level, list(root.handlers)
+    library_levels = {}
+    for library in QUIET_LIBRARIES:
+        library_levels[library] = logging.getLogger(library).level
+    return root.level, list(root.handlers), library_levels
 
 
-def _restore_root_logging(saved: tuple[int, list[logging.Handler]]) -> None:
+def _restore_root_logging(saved: SavedLogging) -> None:
     """Undo what init_logging() did to this process, which is not pypts' own."""
-    level, handlers = saved
+    level, handlers, library_levels = saved
     root = logging.getLogger()
     for handler in list(root.handlers):
         root.removeHandler(handler)
     for handler in handlers:
         root.addHandler(handler)
     root.setLevel(level)
+    for library, library_level in library_levels.items():
+        logging.getLogger(library).setLevel(library_level)

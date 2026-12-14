@@ -1,5 +1,5 @@
 """
-The HAL server: a localhost TCP service that owns the bench's devices (spec §6.5, §7.2-§7.5).
+The HAL server: a localhost TCP service that owns the bench's devices.
 
 Threads:
 
@@ -21,7 +21,7 @@ Threads:
 What counts as a client (`hello.clients`, `status.clients`): a connection that has sent a
 `beat` or any request but `status`. A HalClient beats every second, so it counts from its first
 beat; a connection that only asks `status` (the HAL monitor's poll) never counts, so it does
-not hide devices left open with no client using them (D40).
+not hide devices left open with no client using them.
 
 Locks: `_lock` guards the queue, the client list, the status snapshot and the exit state
 (`_clients_changed` is a condition on it). Each connection has a write lock, held for one
@@ -33,7 +33,7 @@ A client that is gone (end of stream, reset, write failure, dropped): its queued
 `call`, `recover` and `info` are removed, its `close`, `close_all` and `shutdown` stay and
 run; a request of its that is running finishes and the answer is discarded. A line its
 connection thread read just before the drop is treated the same way. The bench is left as it
-is (D36).
+is.
 
 The exit (request_exit): stop welcoming new clients; let the running request finish; answer
 every queued request but a `close_all` / `shutdown` with SHUTTING_DOWN; run every queued
@@ -69,7 +69,7 @@ from pyhal.protocol import codec, messages
 
 log = logging.getLogger(__name__)
 
-#: A client that sends nothing for this long, with nothing queued or running, is dropped (D53).
+#: A client that sends nothing for this long, with nothing queued or running, is dropped.
 CLIENT_SILENCE_S = 5.0
 
 #: How often the watchdog looks for silent clients.
@@ -78,7 +78,7 @@ WATCHDOG_TICK_S = 0.5
 #: How often the accept thread looks whether the server is exiting.
 ACCEPT_POLL_S = 0.5
 
-#: How long the exit waits for clients to close their end first (spec §6.5, the port).
+#: How long the exit waits for clients to close their end first (the port).
 EXIT_GRACE_S = 1.0
 
 #: A write to a client that has not finished in this long is a client that does not read.
@@ -161,7 +161,7 @@ class HalServer:
         Read the bench file; nothing listens before start().
 
         Args:
-            bench_path: the bench INI file, read once here (D25).
+            bench_path: the bench INI file, read once here.
             port: the port to listen on, on 127.0.0.1; 0 picks a free one (see `port`).
             nonce: the start nonce `hello` echoes, so a starter knows it started this HAL.
             log_path: the HAL's log file, as `hello` and `status` name it.
@@ -259,7 +259,7 @@ class HalServer:
 
     def request_exit(self, reason: str) -> None:
         """
-        The one way out: tear every device down, then exit (spec §6.5). Thread-safe,
+        The one way out: tear every device down, then exit. Thread-safe,
         idempotent and safe in a signal handler: it sets state and wakes the request thread,
         which runs the exit; it takes no lock and logs nothing.
         """
@@ -275,7 +275,7 @@ class HalServer:
             try:
                 target()
             except BaseException:
-                # The death of any server thread is fatal: teardown, then exit (spec §6.5).
+                # The death of any server thread is fatal: teardown, then exit.
                 log.exception("The HAL server thread '%s' failed.", name)
                 self.request_exit("thread died")
 
@@ -552,7 +552,7 @@ class HalServer:
         try:
             self._request_loop()
         except BaseException:
-            # The death of any server thread is fatal: teardown, then exit (spec §6.5).
+            # The death of any server thread is fatal: teardown, then exit.
             log.exception("The HAL server thread 'HAL requests' failed.")
             if self._exit_reason is None:
                 self._exit_reason = "thread died"

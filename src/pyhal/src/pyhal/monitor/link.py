@@ -4,7 +4,7 @@ log tail. It only connects to a HAL; it never starts one (user decision 2026-11-
 
 The link talks to the HAL over connections of its own and **never sends a parting request**:
 close() closes its connection and sends nothing, so closing the monitor never touches the
-bench (D36). `close_all` and `shutdown` go only from close_all() and stop(), which the window
+bench. `close_all` and `shutdown` go only from close_all() and stop(), which the window
 calls when its user has pressed a button and confirmed.
 
 **The poll.** status() keeps one connection, opened on first use: connect, read `hello`, then
@@ -15,11 +15,11 @@ the same call: the HAL it belonged to may have gone and another taken the port, 
 have dropped it after CLIENT_SILENCE_S without a poll. A connection that polls every second
 needs no beat. A connection that asks only `status` is not counted as a client by the HAL, so
 a status's `clients` never includes the link's poll (and devices left open with no client using
-them are still reported as such to the next client that connects, D40).
+them are still reported as such to the next client that connects).
 
 **The actions** each use a short connection of their own, so they never wait behind a poll and
 a poll never waits behind them: close_all() sends `close_all` and waits for `closed_all` with no
-deadline (a close ladder can take about 50 s per device, D57); stop() sends `close_all` and then
+deadline (a close ladder can take about 50 s per device); stop() sends `close_all` and then
 `shutdown`, as `python -m pyhal --stop` does. Call them from a worker thread, never from a GUI
 thread.
 
@@ -28,7 +28,7 @@ thread.
 deadline. Such a connection sends a request other than `status`, so the HAL counts it as a
 client while it is connected. No check is made that another client (a PyPTS run) is using the
 device: a panel's call goes through whatever runs (user decision 2026-12-02). A device the
-panel opened stays open when the panel or the monitor closes (D36); close_device() closes it.
+panel opened stays open when the panel or the monitor closes; close_device() closes it.
 
 **Locks.** One lock guards the kept connection and `hello`; status() holds it for its poll,
 close() and log_tail() take it briefly. The actions do not take it.
@@ -234,7 +234,7 @@ class MonitorLink:
         """
         One device request on a short connection of its own, its answer awaited with no
         deadline (the HAL bounds a call). The connection closes after the answer and sends
-        nothing more, so the device stays as the answer left it (D36).
+        nothing more, so the device stays as the answer left it.
         """
         try:
             codec.encode(request)

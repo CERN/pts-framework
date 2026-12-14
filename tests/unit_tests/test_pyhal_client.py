@@ -328,7 +328,7 @@ def test_recover_info_and_close_device(start_hal):
         assert info.is_open is True
         client.close_device(device)
         assert client.device_info(device).is_open is False
-        # D44: the next request for a closed device opens it again.
+        # The next request for a closed device opens it again.
         assert device.echo(5) == 5
 
 
@@ -1043,7 +1043,7 @@ def _wait_for_connections(hal: HalServer, count: int, seconds: float = 10.0) -> 
 
 def test_open_devices_with_only_a_status_poller_are_still_a_warning(start_hal, tmp_path, caplog):
     # PyPTS killed mid-test, restarted, with the HAL's monitor window polling `status`: the
-    # window's connection must not pass for a client using the devices (D40).
+    # window's connection must not pass for a client using the devices.
     bench_text, _marks = _marking_bench(tmp_path)
     hal = start_hal(bench_text)
     opener = RawClient(hal.port)

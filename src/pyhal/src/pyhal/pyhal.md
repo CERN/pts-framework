@@ -11,8 +11,7 @@ driver in **a process of its own**: a driver that crashes, hangs or leaks takes 
 process down, not the HAL server or PyPTS. Decided 2026-10-08 (roadmap §1.54); the process is started with
 `multiprocessing` and reached over a Pipe since 2026-10-09 (roadmap §1.57).
 
-The package is a standalone HAL server (`docs/superpowers/specs/2026-11-04-hal-server-design.md`,
-rev 5; phase 3 of 4 is done). The server, its protocol, its client and `python -m pyhal` are
+The package is a standalone HAL server. The server, its protocol, its client and `python -m pyhal` are
 described in *The HAL server* to *Logs* below. **PyPTS reaches its devices through the
 server:** CORE connects to it at startup (`core/hal_link.py`, `core/core.md` → *The HAL link*)
 and the Sequencer runs each run inside `pyhal.run_scope()` (`sequencer/sequencer.md`). There is
@@ -58,7 +57,7 @@ as an empty namespace package - a checkout script puts `src/pyhal/src` on the pa
 | `monitor/images/` | `CERN_Logo.png` (a copy of PyPTS's, with its `.license`), the watermark |
 | `monitor/device_panel.py` | `DevicePanel` (PySide6): one device's operations as forms to fill in and call (*Device panels*); `RESULT_LINES` |
 | `monitor/arguments.py` | The device panel's text, no Qt: `parse_value()`, `build_call()`, `signature_text()`, `field_hint()`, `format_result()`, `ArgumentError`; `RESULT_MAX_CHARS` |
-| `monitor/__main__.py` | `python -m pyhal.monitor [--port N] [--exit-with-hal]`; sets the light colour scheme |
+| `monitor/__main__.py` | `python -m pyhal.monitor [--port N] [--exit-with-hal]`; sets the light colour scheme and the window icon (`_set_application_icon()`: the CERN logo for every monitor window; on Windows also the taskbar ID `CERN.pyhal.monitor`, so the taskbar shows the logo, not python.exe's icon) |
 | `base_driver.py` | `BaseDriver` (ABC: `connect`, `teardown`, `recover`), `DriverError`, `LIFECYCLE_METHODS`, `operations_of()`, `describe_operations()` (each operation's parameters, annotations, defaults and docstring, as text) |
 | `device_types.py` | `PSU`, `DMM`, `Scope`, `SSH`, `Load`, `Other`; `DEVICE_TYPES`, `DEVICE_TYPE_NAMES` |
 | `connection_driver.py` | `ConnectionDriver`, one device as test code sees it: **every public name on it is the driver's operation** (its own members are all `_private`, so no name is reserved), with `CALL_TIMEOUT_S` (30 s, the same for every device) and its teardown ladder: `_close()` escalating to the rescue (`_rescue()`, `RESCUE_TIMEOUT_S`); below it, the driver process: `driver_process_main()`, `load_driver_class()` with `load_driver_file()`, `split_driver_file()`, `driver_module_name()` and `DRIVER_FILE_MODULE_PREFIX`, `answer()` |
@@ -119,7 +118,7 @@ two arguments, say) is a `DriverError` too. Each message is pickled whole and re
 
 `server.py`, `HalServer(bench_path, port, nonce=, log_path=, call_timeout_s=)`: a TCP server on
 `127.0.0.1` that owns the bench's devices (`Devices`, `devices.py`). It reads the bench file
-once, in `__init__` (D25). `start()` binds (on Windows with `SO_EXCLUSIVEADDRUSE`, so no second
+once, in `__init__`. `start()` binds (on Windows with `SO_EXCLUSIVEADDRUSE`, so no second
 HAL can share the port; a port that is taken raises `OSError` and leaves nothing open) and starts
 the threads; `serve_until_stopped()` blocks until the server has exited; `request_exit(reason)`
 is the one way out.
@@ -137,7 +136,7 @@ snapshot the request thread refreshes after every request; it carries the HAL's 
 bench, log path, client count, what is running, how many are queued and one row per bench
 device) itself. Every other request - `open`, `call`, `recover`, `info`, `close`, `close_all`,
 `shutdown` - goes on one queue with its connection, and `HAL requests` runs them first in,
-first out, one at a time, on `Devices`, which no other thread touches (D52). A device is never
+first out, one at a time, on `Devices`, which no other thread touches. A device is never
 locked between calls; two clients share it.
 
 **Who counts as a client** (`hello.clients`, the other clients; `status.clients`): a connection
@@ -145,18 +144,18 @@ that has sent a `beat` or any request but `status` (`_Connection.counted`,
 `_clients_counted()`). A `HalClient` beats every second, so it counts from its first beat; a
 connection that only asks `status` - the HAL monitor's poll - never counts, so a HAL PyPTS
 started with its window still tells the next client that it has devices open that no client
-is using (D40). The wire is unchanged: only what the HAL counts.
+is using. The wire is unchanged: only what the HAL counts.
 
 **Who is answered.** The connection the request came from, and only while that client is still
 connected. A client that is gone (end of stream, reset, a failed write, dropped by the
 watchdog) loses its queued `open`, `call`, `recover` and `info`; its `close`, `close_all` and
 `shutdown` stay and run, a request of its that is running finishes, and the answer is
-discarded. Nothing is done to the bench for it (D36). The timing constants are at
+discarded. Nothing is done to the bench for it. The timing constants are at
 the top of `server.py`; the ones that matter: `CLIENT_SILENCE_S` 5, `WRITE_STALL_S` 30,
 `EXIT_GRACE_S` 1.
 
 **The watchdog** looks every `WATCHDOG_TICK_S` (0.5 s). It drops a client that has been silent
-for `CLIENT_SILENCE_S` (D53: the client's beat is every second, and any line counts) and has
+for `CLIENT_SILENCE_S` (the client's beat is every second, and any line counts) and has
 nothing queued or running, and a client whose answer has been on its way for `WRITE_STALL_S`
 (it does not read; its write would block the request thread). A drop makes the client gone as
 above and then hangs up (`_hang_up()`): `shutdown()` on both platforms, which wakes a blocked
@@ -168,7 +167,7 @@ connection has a write lock, held for one line; a write takes it and then `_lock
 never the other way round. `request_exit()` takes neither: it sets state and wakes the request
 thread through a `queue.SimpleQueue`, so a signal handler may call it.
 
-**The exit** (`request_exit()`, a `shutdown` request, a signal, a dead thread; spec §6.5). New
+**The exit** (`request_exit()`, a `shutdown` request, a signal, a dead thread). New
 clients are answered `Error("hal", "The HAL server is shutting down.")` and closed instead of
 `hello` (the listener stays open, so no second HAL can bind). The running request finishes;
 queued requests but a `close_all` or `shutdown` are refused with the same text; every queued
@@ -195,16 +194,23 @@ client is not; every request has exactly one answer, except `beat`, which has no
    circular value.
 2. **Messages** (`messages.py`). One frozen dataclass per message, two unions (`ClientToHal`,
    `HalToClient`), two kind tables (`CLIENT_KINDS`, `HAL_KINDS`; `info` names `Info` in one and
-   `DeviceInfo` in the other), `kind_of()`, `build()` (an unknown kind, an unknown or missing
-   field or a field of the wrong type raises `ValueError` before anything is encoded),
-   `hal_version()` and `unhandled()`.
+   `DeviceInfo` in the other), `kind_of()`, `build()` (an unknown kind, an unknown field, a
+   missing field without a default or a field of the wrong type raises `ValueError` before
+   anything is encoded), `known_fields()`, `hal_version()` and `unhandled()`. **Versions work
+   together when only fields were added** (user decision 2026-12-14): a field added after the
+   first release gets a default, so a message from an older peer that lacks it still builds
+   (`Opened.signatures`, added 2026-12-02, is empty from an older HAL, and a device panel then
+   shows *This device has no operations.*), and a received field this side does not know is
+   dropped (`known_fields()`). What a side sends stays strict: `build()` refuses an unknown
+   field, so a misspelt one is a bug, not a newer peer.
 3. **The codec** (`codec.py`). One JSON object per line, UTF-8, `\n`-terminated, `kind` first,
    then the fields. `encode()` raises `ValueError` (the bad value's path) or `MessageTooLarge`
-   (over `MAX_MESSAGE_BYTES`, 16 MiB, D32); `decode()` raises `MalformedLine` for bad UTF-8, bad
+   (over `MAX_MESSAGE_BYTES`, 16 MiB); `decode()` raises `MalformedLine` for bad UTF-8, bad
    JSON, a `NaN` / `Infinity` literal, nesting over `MAX_DEPTH`, a missing kind or any field
-   `build()` refuses; `read_line()` never reads more than `MAX_MESSAGE_BYTES + 1` bytes of one
-   line, and a longer one is `MalformedLine("line too long")`, after which the connection must
-   be closed.
+   `build()` refuses, after dropping the fields it does not know (logged at DEBUG: `Received
+   '<kind>' with field(s) this side does not know: [...]`); `read_line()` never reads more
+   than `MAX_MESSAGE_BYTES + 1` bytes of one line, and a longer one is
+   `MalformedLine("line too long")`, after which the connection must be closed.
 
 | Client → HAL | Fields | Answer |
 |---|---|---|
@@ -237,7 +243,7 @@ HAL refuses (an unknown device, a device that could not be opened, a call timeou
 too large to send, `The HAL server is shutting down.`) and `protocol` for a line that is not a
 request; a protocol error ends the connection. The client raises `DriverError` with the text
 as it is (a protocol error as `HAL protocol error: <text>`). The origin is decided from the
-text (*Known gaps*).
+text.
 
 One exchange, as it goes over the wire (each line is one message):
 
@@ -253,7 +259,7 @@ HAL    -> {"kind":"closed_all","not_torn_down":[]}
 
 `client.py`. One client per process, the process's client. `connect(bench, port=DEFAULT_PORT,
 scope=True, log_sink=None, log_level=None, log_dir=None, show_window=False)` makes it, starting
-a HAL when none answers; `connect_only(port, scope=True)` never starts one. `DEFAULT_PORT` is 29555 (D56):
+a HAL when none answers; `connect_only(port, scope=True)` never starts one. `DEFAULT_PORT` is 29555:
 below 32768, so outside the temporary-port ranges of Linux (32768-60999) and Windows
 (49152-65535), where Windows also reserves blocks for Hyper-V/WSL that cannot be bound. Both
 return a `HalClient` (a context manager; `send("call", device=..., ...)` for a raw request,
@@ -265,9 +271,9 @@ longer answers - nothing listens, or what answers is a HAL with another pid or n
 at most `HAL_SHUTDOWN_WAIT_S` (`_wait_for_exit()`), so it is never welcomed by a HAL that has
 not read the `shutdown` yet.
 
-**Connect or start** (spec §6.2). `connect()` tries the port. A `hello` answers: the client
+**Connect or start**. `connect()` tries the port. A `hello` answers: the client
 compares the version and the bench (path and SHA-256) with its own and logs a WARNING on a
-difference, and uses the HAL anyway (D48); devices left open with no other client connected
+difference, and uses the HAL anyway; devices left open with no other client connected
 are a WARNING too (`The HAL server on port N has devices open that no client is using: ...`;
 the monitor window's poll is not a client, below, so it does not hide them). Anything that
 raises after the client has connected (the log tail's start, the comparison) closes that
@@ -276,9 +282,9 @@ running. An `error` instead (a HAL that is shutting down) is retried every
 `CONNECT_RETRY_S` until nothing listens, for at most `HAL_SHUTDOWN_WAIT_S` (120 s). Nothing
 listens: it starts the HAL and retries until `HAL_START_TIMEOUT_S` (15 s, with its window
 or without, below). The reason of a
-failed connect is also what `get_device()` reports from then on (D21).
+failed connect is also what `get_device()` reports from then on.
 
-**A pending connect** (spec §6.2 step 8). A caller that connects on another thread (PyPTS's
+**A pending connect**. A caller that connects on another thread (PyPTS's
 CORE) first calls `connect_pending()`, which clears the module's `_connect_settled` event (set
 at import). `connect()` and `connect_only()` set it in a `finally`, so it is set when they
 return or raise. `run_scope()` waits on it before opening the scope, for at most
@@ -322,19 +328,19 @@ a `hello` with another nonce (another starter's HAL answered first) raises `_Ano
 by its `hello`. `HalClient.started_hal` is true when the `hello` of its long connection carries
 it (never decided by the pid), so
 two starters at the same moment both connect to the first HAL, and only its starter owns it
-(D38).
+.
 
 **The long connection and its two locks.** The request lock is held by whoever sends a request
-until its answer is read (D18: one request outstanding per connection; threads take turns, and
+until its answer is read (one request outstanding per connection; threads take turns, and
 the thread that sent reads the answer, since the HAL sends nothing unprompted). The write lock
 is held for one line: by a request's send, and by the beat thread. Order: request lock, module
-lock (the fence), write lock. There is no client-side deadline on an answer (D57): a wait ends
+lock (the fence), write lock. There is no client-side deadline on an answer: a wait ends
 with the answer or with the connection closing. `HAL beat` sends `beat` every `CLIENT_BEAT_S`
 (1 s), never taking the request lock, so beats go on during a long call. A connection that
 fails ends the client's stream; the request that meets it raises `DriverError`. A send or a
 wait ended by anything but a `DriverError` (`KeyboardInterrupt`: Ctrl+C interrupts the
 `recv` on Linux) closes the long connection before the exception goes on, since its answer
-may still arrive and, with no request ids (D18), the next request would take it as its own;
+may still arrive and, with no request ids, the next request would take it as its own;
 every later request raises `The connection to the HAL server is closed.`
 
 **Handles and the fence.** `get_device(name)` sends `open` and returns a `Device`: every public
@@ -354,7 +360,7 @@ client's close, so a script that wants its own `run_scope()` calls connects with
 `recover_device(device)`, `device_info(device)` and `close_device(device)` are requests on the
 long connection too (`close_device` closes one device; its next request opens it again).
 
-**The close** (spec §6.4): `HalClient.close()`, `with ... :` leaving, and the `atexit` hook
+**The close**: `HalClient.close()`, `with ... :` leaving, and the `atexit` hook
 `connect()` registers (not `connect_only()`), all the same, on the calling thread, idempotent,
 never raising. (1) End the scope (the counter raised) and close the long connection. (2) On a
 short connection, read `hello`, send the parting request, half-close, close, and do not wait
@@ -373,7 +379,7 @@ reads from the file's first record and has each record's own time passed as a th
 a client's tail does neither.) `connect(log_sink=f)` starts a `LogTail` on the file `hello.log`
 names:
 `HAL log tail` reads it every `LOG_TAIL_POLL_S` and calls `f(level, message)` for each record
-written after the connect (D46). The sink must not call `drain()` or `stop()` and must not log
+written after the connect. The sink must not call `drain()` or `stop()` and must not log
 into the HAL's own log file. A file that does not exist yet is tailed from its beginning once
 it appears; a file that shrinks is read again from its start.
 
@@ -393,7 +399,7 @@ usage error (argparse's exit code 2). `--port` defaults to 29555, `--log-level` 
 number or a name, `TRACE` included), `--log-dir` to the folder under *Logs*. `--nonce` is for a
 starting client. The two client modes only connect, never start a HAL. `--close-all` sends
 `close_all`; `--stop` sends `close_all` and then `shutdown`, so it can report what was not torn
-down (`bye` carries no list). Both wait for their answers (no deadline, D57) and print
+down (`bye` carries no list). Both wait for their answers (no deadline) and print
 `Every device was torn down.` or `Not torn down: <names>`.
 
 | Exit code | Serving | `--close-all`, `--stop` |
@@ -436,8 +442,10 @@ one** (user decision 2026-11-24): a HAL is started by PyPTS, a script, `run_hal.
 With no HAL answering it shows *not reachable* and keeps polling. It is always light:
 `__main__` sets `Qt.ColorScheme.Light`, whatever the system's scheme (user decision
 2026-11-23). It is a client of the HAL like any other, over connections of its own; it does
-not need PyPTS. User decision 2026-11-23: standalone first; a later *View -> HAL* in PyPTS may
-open this window.
+not need PyPTS. **PyPTS opens it from *View → HAL Monitor*** (phase 4, user decision
+2026-12-14; `hmi/gui/gui.md`): the GUI starts `python -m pyhal.monitor` as a process of its own,
+on the default port - the one CORE's HAL link uses - and never waits for it; each click opens a
+window, and closing PyPTS leaves them open.
 
 **What it shows** (user decisions 2026-12-03: minimal, and as close to PyPTS's window as
 `pyhal` can be without importing `pypts`; 1200 x 850 when it opens).
@@ -463,7 +471,7 @@ open this window.
   orange, DMM blue, Scope purple, Load teal, SSH slate, Other sand; never pure red or green),
   which also frames the box, the state and the last error in red (one line; the whole text in
   its tooltip). The family is the status's `device_type`, which the HAL knows only once the
-  device has been opened: until then the chip is a grey *?* (*Known gaps*). While no HAL
+  device has been opened: until then the chip is a grey *?*. While no HAL
   answers the boxes stay as last seen, every bar grey and every state *not reachable*. The
   CERN logo is a big, faint watermark in the top right corner, behind the boxes.
 - **The log** (`log_section.py`) under a splitter: PyPTS's LOG OUTPUT, copied - each line
@@ -474,7 +482,7 @@ open this window.
   are shown and `MAX_REMEMBERED_LINES` (10000) remembered, hidden ones included.
 
 The look is `style.py`'s: the values of PyPTS's light palette and stylesheet, copied; a
-change to PyPTS's look is not followed on its own (*Known gaps*).
+change to PyPTS's look is not followed on its own.
 
 **Buttons.** *Open all devices* opens every device the last poll listed, one after the other
 (`MonitorLink.open_all()`: an `open` each, on short connections; one already open is reused),
@@ -503,8 +511,8 @@ device* sends `close` (its teardown runs; the next call opens it again).
 
 - **No check against a run.** A panel's call goes through whatever else uses the device, a
   PyPTS run included: the HAL takes requests one at a time but locks no device between calls
-  (user decision 2026-12-02; *Known gaps*).
-- **Closing a panel sends nothing**: the device stays open as the last call left it (D36), and
+  (user decision 2026-12-02).
+- **Closing a panel sends nothing**: the device stays open as the last call left it, and
   the next client to connect is warned of devices open that no client uses.
 - Every request runs on a worker thread on a short connection of its own (`MonitorLink`), which
   the HAL counts as a client while it is connected; one call per operation at a time.
@@ -532,7 +540,7 @@ its two buttons (*Stop HAL* after the user confirmed), `open` only from *Open al
 device panel, and `call` and `close` only from a device panel, when its user opens it or
 presses one of its buttons. Its connections never send a parting request, so
 closing the window - by hand, asking nothing - a failed poll or an exit leave the HAL and the
-bench alone (D36). Closing the window during *Close all* or *Stop* hides it, but the process
+bench alone. Closing the window during *Close all* or *Stop* hides it, but the process
 waits for that action to finish (it logs `Waiting for ... to finish before the monitor
 exits.`), so a Stop that was pressed always completes.
 
@@ -579,7 +587,7 @@ no Qt and is tested without a display.
 
 ## Logs
 
-The HAL writes its own log file, because it outlives PyPTS (D16): `hal_log.start_log_file(dir,
+The HAL writes its own log file, because it outlives PyPTS: `hal_log.start_log_file(dir,
 level)` puts one handler on the root logger, flushed after every record, and sets the root
 level.
 
@@ -640,7 +648,7 @@ appears in no configuration dump.
 `driver_module_name()` gives the module either spelling names; a forwarded log record keeps its
 level when its logger is that module or a child of it (see *Logging*).
 
-The HAL server reads the bench file once, when it starts (D25), so a hand edit of `bench.ini`
+The HAL server reads the bench file once, when it starts, so a hand edit of `bench.ini`
 applies from the next HAL start: File → Restart in the GUI when PyPTS started the HAL (its close
 stops it); a HAL PyPTS found running keeps its bench until it is stopped (`python -m pyhal
 --stop`). Restore default settings (GUI)
@@ -671,7 +679,7 @@ rewrites `config.ini` only; `bench.ini` and its devices are untouched.
   device `... could not be torn down and may still be energised: ...` and nothing tries again:
   the driver's stability is the driver's own job, not the framework's. A call that exceeds its
   timeout kills the stuck process and raises; the HAL server then runs the ladder at once
-  (D44, *Under the HAL server* below). `Device 'x' disconnected.` is logged only when a teardown ran; a failed ladder
+  (*Under the HAL server* below). `Device 'x' disconnected.` is logged only when a teardown ran; a failed ladder
   ends on the ERROR line instead.
 - **The orderly close during a run** (GUI close, CLI `exit`, `Pts.close()`) waits for the run
   (`sequencer/sequencer.md`, *Stop*): the step in progress finishes, the teardown steps run,
@@ -687,8 +695,8 @@ rewrites `config.ini` only; `bench.ini` and its devices are untouched.
   Logger: only the frontend, the launcher or the HAL server decides what it means.
 - **Under the HAL server** (what PyPTS uses): a device opens on the first `open`
   or `call` that names it and stays open until `close`, `close_all`, `shutdown` or the
-  exit's teardown closes it. **A client that is gone changes nothing on the bench** (D36): its
-  devices stay open, exactly as they were. **D44:** a call that finds the driver process dead
+  exit's teardown closes it. **A client that is gone changes nothing on the bench**: its
+  devices stay open, exactly as they were. **A lost driver process:** a call that finds the driver process dead
   or killed (a call past `CALL_TIMEOUT_S`, a crash) gets its `DriverError`, and the HAL tears
   the device down at once on a fresh process (`Devices._rescue()`, WARNING `Device 'x' lost its
   driver process: ...`); the device is then closed, and the next request for it opens it again.
@@ -704,7 +712,7 @@ rewrites `config.ini` only; `bench.ini` and its devices are untouched.
 | Return value not picklable | `DriverError("Device 'x': 'op' failed: TypeError: 'op' returned a value that cannot be sent: ...")` |
 | Argument cannot be unpickled in the driver process | `DriverError("Device 'x': 'op' failed: <Type>: the call could not be read in the driver process: ...")` |
 | Return value cannot be unpickled in the HAL server | `DriverError("Device 'x': the answer 'op' could not be read: ...")` |
-| Call exceeds `CALL_TIMEOUT_S` (30 s) | `DriverError("... did not answer 'op' within N s; its driver process was stopped.")`; the HAL server then tears the device down at once (D44) and the next request opens it again |
+| Call exceeds `CALL_TIMEOUT_S` (30 s) | `DriverError("... did not answer 'op' within N s; its driver process was stopped.")`; the HAL server then tears the device down at once and the next request opens it again |
 | Driver process dies | `DriverError("Device 'x' stopped unexpectedly (exit code N).")` |
 | Cannot import / build / connect | `DriverError("Device 'x' could not be opened: ...")`, or the failed `'connect'` |
 | Driver file missing, or a file without a class | `DriverError("Device 'x' could not be opened: ValueError: Driver file '...' does not exist.")` / `... names a file but no class; write it as '...:ClassName'.` |
@@ -730,7 +738,7 @@ driver's own texts in the table above are the HAL's too), and these are new:
 | An argument the protocol cannot carry | `DriverError("Device 'x': the arguments of 'op' cannot be sent: <path: type cannot be sent>")`; nothing was sent |
 | A result the protocol cannot carry or that is over 16 MiB | `DriverError("'op' ran, but its result cannot be sent: ...")` / `DriverError("'op' ran, but its result is too large to send: N bytes.")` |
 | A malformed line | `DriverError("HAL protocol error: <reason>")`; the HAL ends that connection |
-| The driver process dies, or a call times out (D44) | `DriverError` as in the table above; the HAL has already torn the device down, and the next request opens it again |
+| The driver process dies, or a call times out | `DriverError` as in the table above; the HAL has already torn the device down, and the next request opens it again |
 
 Uncaught in test code, each makes the step ERROR through the normal step path. Nothing recovers
 on its own: test code calls `recover_device(device)`, which escalates until the device is usable or
@@ -761,6 +769,9 @@ what the HAL does (user decision 2026-12-03: it used to be almost empty at INFO)
   has stopped.`
 - **The drivers' own lines**, at their own level: the shipped drivers log what they change at
   INFO and their readings at DEBUG (*Writing a driver*, rule 4).
+- **paramiko is quiet**: `driver_process_main()` sets the `paramiko` logger to WARNING in every
+  driver process. Its transport thread logs at DEBUG between calls, and those records would wait
+  in the Pipe until the next call (and block that thread once the Pipe is full).
 
 The device lines below are written by the driver layer, which runs in the HAL server.
 
@@ -897,65 +908,3 @@ one simulated device of every family (and the loopback as Other), for the HAL mo
 The core ships no driver library; `loopback.py`, `weather.py` and `simulated.py` need none. Extras: `[ssh]` paramiko, `[ni]` nidmm + hightime,
 `[serial]` pyserial, `[hardware]` all three. `.gitignore` carries `!/src/pyhal/src/pyhal/drivers/`
 because its bare `drivers` rule would otherwise hide the shipped drivers.
-
-## Known gaps
-
-- A call blocked inside a driver is not interrupted by Stop; `CALL_TIMEOUT_S` (30 s) bounds it.
-- No side channel for bulk data: a waveform is pickled through the Pipe.
-- Log records and printed lines are read only while the HAL server waits for a call. Records from a
-  driver's own threads between calls (paramiko's transport thread at DEBUG, say) wait in the
-  Pipe. They are logged late, stamped with the time the HAL server read them, and once the Pipe's buffer
-  is full every thread of the driver process that logs or prints blocks until the next call.
-- `sys.stdout` / `sys.stderr` in the driver process are a line forwarder, not a real stream:
-  `encoding` is `None`, and there is no `buffer` and no `fileno()`.
-- A rescue reconnects with the same settings; an instrument that refuses a second connection
-  while the first is half-open, or a `connect()` slower than `RESCUE_TIMEOUT_S` (an SSH host
-  with a long `connect_timeout_s`), cannot be torn down this way.
-- Output a C library writes straight to the process's file descriptors (not through
-  `sys.stdout`) is not forwarded. It goes to the HAL server's own output: its console, or `hal_startup.log` for a HAL a
-  client started.
-- No automatic recovery policy, only `recover_device()` from test code.
-- **HAL server, known gaps** (phase 2):
-  - Windows does not honour append mode on the startup file's inherited handle: in a rare
-    double start (two starters at once) the tail of `hal_startup.log` can be garbled. (The
-    window a HAL opens does not share the file: it writes to `hal_monitor_startup.log`.)
-  - Closing the console window of a HAL started by hand ends the HAL's driver processes with it
-    (they ignore Ctrl+C and Ctrl+Break, not a console close), and Windows kills the HAL about
-    5 s after the close event, which is less than one close ladder. A HAL started by a client
-    has no console and is not affected.
-  - A HAL frozen with its socket open freezes the waiting test: there is no client-side
-    deadline (D57).
-  - A thread that test code started in one run can get a fresh handle in the next run
-    (`get_device()` in the new scope): the fence covers the handles, not the one-per-process
-    scope slot.
-  - The origin of an `error` (`driver` or `hal`) is decided from its text (`_DRIVER_RAISED` in
-    `server.py`, a pattern on `Device 'x': 'op' failed: `), because a `DriverError` carries no
-    origin: a HAL-side error whose text began like that would be called `driver`.
-  - `run_scope()` does not nest. A script that wants its own scopes connects with
-    `scope=False`.
-  - A `call` line already in the HAL's receive buffer when its client hangs up can still run
-    after the short connection's `close_all`, if that connection's thread is starved until the
-    `close_all` has run; it then opens the device again (D44). The device is closed again by
-    the next `close`, `close_all` or the HAL's exit.
-  - **Reconnecting at once after closing a HAL you started:** `connect()` waits for a HAL that
-    is shutting down only when it replaces a client that was never closed. After an explicit
-    `close()` (or the end of a `with`), a `connect()` right away can still be welcomed by that
-    HAL before it has read the `shutdown`; the HAL then exits and the new client's calls fail
-    (D28). Nothing stays open: the HAL's exit tears every device down.
-- No driver for a real PSU, DMM, Scope or Load ships yet: only the device-type bases and the
-  simulated instruments (*Simulated instruments*).
-- **The monitor's device families**: the HAL learns a device's type when it opens it, so the
-  monitor shows a device that was never opened with a grey *?* chip, not its family's colour.
-- **The monitor's look is a copy** of PyPTS's light theme (`monitor/style.py`,
-  `monitor/log_section.py`, the logo in `monitor/images/`): `pyhal` never imports `pypts`, so
-  a change to PyPTS's look is not followed on its own.
-- **Device panels** (*The monitor*): a panel's call is not checked against a run - clicking an
-  operation during a PyPTS run that uses the same device interleaves with the test (user
-  decision 2026-12-02; harmless for simulated devices, not for a real supply). A device a panel
-  opened stays open after the panel closes; the next client that connects is warned of it, and
-  a script's or PyPTS's parting `close_all` closes it.
-- `opened` carries `signatures` since 2026-12-02: a client and a HAL of different versions
-  across that change refuse each other's `opened` (`missing field(s)`, a protocol error); the
-  version comparison warns first (D48).
-- Every driver runs on the HAL server's Python: a vendor library that needs another interpreter
-  (for example a 32-bit DLL) is not supported.

@@ -66,6 +66,18 @@ def test_serving_needs_a_bench(capsys):
     assert "--bench" in capsys.readouterr().err
 
 
+def test_a_bench_without_a_section_header_is_a_bench_error(tmp_path, capsys):
+    bench = tmp_path / "bench.ini"
+    bench.write_text("driver = loopback\n", encoding="utf-8")
+    try:
+        code = pyhal_main.serve(bench, 0, tmp_path / "logs", logging.INFO, None)
+    finally:
+        for path in (tmp_path / "logs").glob("hal_*.log"):
+            stop_log_file(path)
+    assert code == pyhal_main.EXIT_BAD_BENCH
+    assert f"The bench file '{bench}' could not be read" in capsys.readouterr().err
+
+
 def test_a_signal_tears_down_and_a_second_one_does_not_abort_it(tmp_path):
     hal, marks = _marking_hal(tmp_path, slow_teardown_s=2)
     handlers = pyhal_main.ExitHandlers(hal)

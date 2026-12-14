@@ -38,6 +38,12 @@ from pypts.utilities.heartbeat_manager import DEFAULT_INTERVAL_S, LOGGER, Heartb
 
 DEFAULT_LOG_LEVEL = logging.INFO
 
+#: Libraries that log a lot below WARNING (paramiko's transport, matplotlib's font search,
+#: PIL's plugins): init_logging() sets each to QUIET_LIBRARY_LEVEL, so their chatter never
+#: fills the run log, at whatever level PyPTS runs.
+QUIET_LIBRARIES = ("paramiko", "matplotlib", "PIL")
+QUIET_LIBRARY_LEVEL = logging.WARNING
+
 #: The control messages that share the log queue with ordinary log records.
 #: Used to steer/configure etc the Logger.
 CONTROL_MESSAGES = get_args(LoggerControl)
@@ -107,6 +113,8 @@ def init_logging(log_queue=None, level=DEFAULT_LOG_LEVEL, log_file_path=None):
 
     root = logging.getLogger()
     root.setLevel(level)
+    for library in QUIET_LIBRARIES:
+        logging.getLogger(library).setLevel(QUIET_LIBRARY_LEVEL)
 
     # Drop handlers if any are registered already
     for handler in list(root.handlers):

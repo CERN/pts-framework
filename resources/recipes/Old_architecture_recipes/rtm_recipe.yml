@@ -1,0 +1,770 @@
+name: RTM Production Test Recipe
+version: 0.1.0
+recipe_version: 2.0.0
+description: "RTM EDA-05159-V3-0 production acceptance test, PRS crate: MFE-AIO in slots 1, 2, 4 and MFE-DIO in slot 3 (pinout: rtm_pinout.py)"
+main_sequence: RTM_Tests
+test_package: pts_diot_mfe
+globals:
+  serial_number: null          # populated once by SerialNumberStep in MFE_Tests setup (one board, all slots)
+  continue_on_error: true
+  platform: prs                 # target crate/driver: "prs" (edgeconsole mfe_prs 0, elf -p 1) or "mdc" (mfe_mdc 0, elf -p 0)
+  ssh_client: null
+  host: cfd-864-mfe5
+  user: pma
+  password: null
+  port: 22
+  ao_data: null                 # populated by ao_02_acquire for indexed FFT validation
+  cancel_key: cancel
+  loadFile_key: file
+  private_key: /home/pts/.ssh/id_rsa_rtm
+  ID_key: ID
+  wrt_key: wrt
+---
+sequence_name: RTM_Tests
+description: Runs the AIO and DIO sequences back to back, each with its own setup and teardown
+parameters: {}
+locals: {}
+outputs: {}
+
+setup_steps:
+
+- steptype: PythonModuleStep
+  step_name: Select MFE platform
+  description: "Apply the 'platform' global (prs or mdc): selects the edgeconsole driver and the mfe-aio-test.elf -p flag for all following steps"
+  action_type: method
+  module: platform_cfg.py
+  method_name: select_platform
+  input_mapping:
+    platform:
+      type: global
+      global_name: platform
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: false
+
+- steptype: SerialNumberStep
+  step_name: Board Serial Number
+  description: Operator types or scans in-house board serial for RTM
+  continue_on_error: false
+
+steps:
+
+- steptype: SequenceStep
+  step_name: "AIO Tests slot{slot}"
+  description: "Full AIO acceptance sequence (same as aio_recipe.yml), run once per AIO slot (RTM V3 PRS: slots 1, 2, 4)"
+  sequence:
+    type: internal
+    name: AIO_Tests
+  input_mapping:
+    slot:
+      type: direct
+      value: [1, 2, 4]
+      indexed: true
+  output_mapping: {}
+  skip: false
+
+- steptype: SequenceStep
+  step_name: "DIO Tests slot{slot}"
+  description: "Full DIO acceptance sequence (same as dio_recipe.yml), run once per DIO slot (RTM V3 PRS: slot 3)"
+  sequence:
+    type: internal
+    name: DIO_Tests
+  input_mapping:
+    slot:
+      type: direct
+      value: [3]
+      indexed: true
+  output_mapping: {}
+  skip: true
+
+teardown_steps:
+
+- steptype: PythonModuleStep
+  step_name: Save report by serial number
+  description: "Single board report (all AIO + DIO slots): collect report CSV/HTML, ADC dumps and the pypts session CSV into one run folder pts_reports/{serial_number}_{timestamp}/"
+  action_type: method
+  module: teardown.py
+  method_name: save_report_by_serial
+  input_mapping:
+    serial_number:
+      type: global
+      global_name: serial_number
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+
+---
+
+
+sequence_name: AIO_Tests
+description: AIO acceptance tests for one MFE-AIO slot via RTM EDA-05159-V3-0 (EXC±/SEC1±/SEC2± on J13-16 slot 1, J1-4 slot 2, J19-22 slot 4)
+parameters:
+  - slot
+locals:
+  slot: 1                      # set by the indexed SequenceStep in RTM_Tests (AIO slots 1, 2, 4)
+outputs: {}
+
+setup_steps:
+
+- steptype: SSHConnectStep
+  step_name: Connect to cfd-864-mfe5
+  description: Open SSH session to test target (credentials from globals)
+  continue_on_error: false
+
+
+steps:
+
+# --- PSU block (Phase 3) ---
+- steptype: PythonModuleStep
+  step_name: PSU-01 Power-up and SPI/I2C comms
+  description: "Assert PWR_EN (pre-powered), verify SPI ACK (AD4858 VENDOR_ID_L read from CS0)"
+  action_type: method
+  module: tests/psu.py
+  method_name: test_psu_01
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+
+- steptype: PythonModuleStep
+  step_name: PSU-02 PWR_EN disable check
+  description: "PWR_EN de-assert not yet implemented (OI-08 pending) — step passes as placeholder"
+  action_type: method
+  module: tests/psu.py
+  method_name: test_psu_02
+  input_mapping:
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+- steptype: UserInteractionStep
+  step_name: PSU-03 Operator LED visual check
+  description: Operator confirms all power-status LEDs are illuminated after board power-up
+  input_mapping:
+    message:
+      type: direct
+      value: "PSU-03: Inspect all power-status LEDs on the EDA-05160 board.\nConfirm all LEDs are illuminated and click PASS, or click FAIL if any LED is off."
+    image_path:
+      type: direct
+      value: power_Green.jpg
+    options:
+      type: direct
+      value:
+        - 'PASS': 'PASS'
+        - 'FAIL': 'FAIL'
+  output_mapping:
+    output:
+      type: equals
+      value: 'PASS'
+  continue_on_error: true
+  skip: true
+
+# --- ADC block (Phase 4) ---
+- steptype: PythonModuleStep
+  step_name: "ADC-01/02 PLL lock CS{chip_select}"
+  description: "Verify ADC clock PLL locked (AIO_SLOT{slot}.SR_CLK_ADC_PLL_LOCKED) via edgeconsole; indexed over CS0 (ADC1) and CS1 (ADC2)"
+  action_type: method
+  module: tests/adc.py
+  method_name: test_adc_spi
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+    chip_select:
+      type: direct
+      value: [0, 1]
+      indexed: true
+  output_mapping:
+    passed:
+      type: passfail
+
+# NI DAQ (Dev1 = PXI-6225) warm-up: the nidaqmx daemon initialises the device
+# lazily on the first call.  This step pre-initialises it before ADC-03 so that
+# slow device initialisation does not cause the first ao_write to fail.
+- steptype: PythonModuleStep
+  step_name: NI DAQ warm-up
+  description: "Pre-initialise NI PXI-6225 (Dev1) before DC tests; writes 0 V to AO0 with up to 3 retries so the device is ready before ADC-03 starts"
+  action_type: method
+  module: daq.py
+  method_name: ni_daq_warmup
+  input_mapping: {}
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: false
+
+- steptype: PythonModuleStep
+  step_name: "ADC-03 all axes"
+  description: "DC loopback: AO0 on SEC1+/SEC2+ of all 8 axes, captured simultaneously via mfe-aio-test.elf at 0 V, +5 V, −5 V; 3 binary calls total (-a 0xFF), one SFTP session, AO0 reset internally"
+  action_type: method
+  module: tests/adc.py
+  method_name: test_adc_03_all
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+    serial_number:
+      type: global
+      global_name: serial_number
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+- steptype: PythonModuleStep
+  step_name: ADC-03 AO0 reset
+  description: "Safety reset of DAQ AO0 to 0 V (test_adc_03_all also resets internally; this is a belt-and-suspenders step)"
+  action_type: method
+  module: tests/adc.py
+  method_name: adc_03_ao_reset
+  input_mapping: {}
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+# Acceptance test plan #1 — ADC self-calibration (not implemented)
+- steptype: PythonModuleStep
+  step_name: ADC1 self-calibration
+  description: "NOT IMPLEMENTED — AD4858 ADC1 self-calibration (acceptance test #1): calibration API not available in EDGE framework; pass criteria TBD; power-cycle coefficient persistence verification required"
+  skip: true
+  action_type: method
+  module: tests/adc.py
+  method_name: test_adc_calibration_adc1
+  input_mapping:
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+- steptype: PythonModuleStep
+  step_name: ADC2 self-calibration
+  description: "NOT IMPLEMENTED — AD4858 ADC2 self-calibration (acceptance test #1): same reason as ADC1"
+  skip: true
+  action_type: method
+  module: tests/adc.py
+  method_name: test_adc_calibration_adc2
+  input_mapping:
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+# - steptype: PythonModuleStep 
+#   step_name: "ADC-04 ENOB all axes"
+#   description: "IEEE 1241 spectral metrics (SNR/SINAD/THD/SFDR/ENOB) for all 8 axes; 1 kHz sine on AO0; ONE simultaneous acquisition with -a 255 at 400 kHz (~10 s); all axes share exact same sine window; diagnostic only"
+#   action_type: method
+#   module: tests/adc.py
+#   method_name: test_adc_04_enob
+#   input_mapping:
+#     slot:
+#       type: local
+#       local_name: slot
+#     ssh_client:
+#       type: global
+#       global_name: ssh_client
+#   output_mapping:
+#     passed:
+#       type: passfail
+#   continue_on_error: true
+
+# --- AO block (Phase 5) ---
+- steptype: PythonModuleStep
+  step_name: AO-01 DAC SPI register write/readback
+  description: "AD5362 DAC SPI register write/readback via dacreg: writes 0x4000 to ch0 amplitude and verifies readback matches"
+  action_type: method
+  module: tests/ao.py
+  method_name: test_ao_01
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+
+- steptype: PythonModuleStep
+  step_name: AO-02 acquire all channels
+  description: "Read EXC+1..8 and EXC-1..8 via PXI-6225 connector 1 (slot 1: AI16-31, slot 2: AI32-47, slot 4: AI48-63), store raw data"
+  action_type: method
+  module: tests/ao.py
+  method_name: ao_02_acquire
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+  output_mapping:
+    ao_data:
+      type: global
+      global_name: ao_data
+    passed:
+      type: passfail
+
+- steptype: PythonModuleStep
+  step_name: "AO-02 CH{channel:02d} FFT"
+  description: "FFT validation of one AI channel at 7.7 kHz DDS frequency"
+  action_type: method
+  module: tests/ao.py
+  method_name: ao_02_validate_channel
+  input_mapping:
+    channel:
+      type: direct
+      value: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+      indexed: true
+    ao_data:
+      type: global
+      global_name: ao_data
+    slot:
+      type: local
+      local_name: slot
+  output_mapping:
+    passed:
+      type: passfail
+
+# AO-03 fast: same verdict as test_ao_03 (DIFF only decides), without the diagnostic
+# 16-channel RSE read per axis and with 10 000-sample captures (~2 min -> ~20 s per slot).
+# The original step is kept below, commented out.
+- steptype: PythonModuleStep
+  step_name: AO-03 Channel isolation check
+  description: "DAC channel isolation (fast): resets all 8 axes then starts 1 per iteration (8 loops); active axis n: DIFF pair AI[base+n-1]-AI[base+n+7] (base 16/32/48 for slot 1/2/4) must show the 7.7 kHz tone; the 7 inactive DIFF pairs must stay below 200 mV (crosstalk/short detection)"
+  action_type: method
+  module: tests/ao.py
+  method_name: test_ao_03_fast
+  input_mapping:
+    n_samples:
+      type: direct
+      value: 10000         # per DIFF channel @ 100 kSa/s (0.1 s); test_ao_03 uses 50000
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+
+# --- I2C block (Phase 7) ---
+# - steptype: PythonModuleStep
+#   step_name: I2C-01 EEPROM UUID read
+#   description: "Read EUI-48 UUID (6 bytes) from 24AA025E48 at offset 0xFA via at24 sysfs EEPROM file (bus 12 / 0x50); log UUID to report"
+#   action_type: method
+#   module: tests/i2c.py
+#   method_name: test_i2c_01
+#   input_mapping:
+#     ssh_client:
+#       type: global
+#       global_name: ssh_client
+#   output_mapping:
+#     passed:
+#       type: passfail
+
+# - steptype: PythonModuleStep
+#   step_name: I2C-03 Temperature sensor detection
+#   description: "Confirm AT30TSE758A ACKs at I2C address 0x49 (A0=3.3V, A1=A2=GND) via i2cdetect"
+#   action_type: method
+#   module: tests/i2c.py
+#   method_name: test_i2c_03
+#   input_mapping:
+#     ssh_client:
+#       type: global
+#       global_name: ssh_client
+#   output_mapping:
+#     passed:
+#       type: passfail
+
+# --- TRIG block (Phase 8) ---
+# - steptype: PythonModuleStep
+#   step_name: TRIG-01 Trigger assertion
+#   description: "Arm ACQ0 in HW-trigger mode, assert USB-6421 DO port0/line0 (5V digital) via LEMO, verify ISR_EXTTRIG fires"
+#   action_type: method
+#   module: tests/trig.py
+#   method_name: test_trig_01
+#   input_mapping:
+#     slot:
+#       type: local
+#       local_name: slot
+#     ssh_client:
+#       type: global
+#       global_name: ssh_client
+#   output_mapping:
+#     passed:
+#       type: passfail
+
+# - steptype: PythonModuleStep
+#   step_name: TRIG-02 Trigger de-assertion
+#   description: "Verify ISR_EXTTRIG stays clear for 1.5s with DO port0/line0 LOW (no stimulus), restore ACQ0 to SW-trigger mode"
+#   action_type: method
+#   module: tests/trig.py
+#   method_name: test_trig_02
+#   input_mapping:
+#     slot:
+#       type: local
+#       local_name: slot
+#     ssh_client:
+#       type: global
+#       global_name: ssh_client
+#   output_mapping:
+#     passed:
+#       type: passfail
+
+# --- I2C-04 TEMP_ALERT check (Phase 7) — must run last ---
+# - steptype: PythonModuleStep
+#   step_name: I2C-04 TEMP_ALERT assert
+#   description: "Set AT30TSE758A THIGH=0°C via i2cset to assert TEMP_ALERT"
+#   action_type: method
+#   module: tests/i2c.py
+#   method_name: test_i2c_04_assert
+#   input_mapping:
+#     ssh_client:
+#       type: global
+#       global_name: ssh_client
+#   output_mapping:
+#     passed:
+#       type: passfail
+#   continue_on_error: true
+
+# - steptype: UserInteractionStep
+#   step_name: I2C-04 TEMP_ALERT LED red check
+#   description: Operator confirms TEMP_ALERT LED is OFF (alert asserted)
+#   input_mapping:
+#     message:
+#       type: direct
+#       value: "I2C-04a: TEMP_ALERT threshold has been set below room temperature.\nThe TEMP_ALERT LED on the EDA-05160 board should be RED (RIGHT NOW OFF).\nConfirm the LED is RED or OFF and click PASS, or click FAIL if the LED is off or GREEN."
+#     image_path:
+#       type: direct
+#       value: TH0.jpg
+#     options:
+#       type: direct
+#       value:
+#         - 'PASS': 'PASS'
+#         - 'FAIL': 'FAIL'
+#   output_mapping:
+#     output:
+#       type: equals
+#       value: 'PASS'
+#   continue_on_error: true
+
+# - steptype: PythonModuleStep
+#   step_name: I2C-04 TEMP_ALERT deassert
+#   description: "Restore AT30TSE758A THIGH=80°C via i2cset to clear TEMP_ALERT"
+#   action_type: method
+#   module: tests/i2c.py
+#   method_name: test_i2c_04_deassert
+#   input_mapping:
+#     ssh_client:
+#       type: global
+#       global_name: ssh_client
+#   output_mapping:
+#     passed:
+#       type: passfail
+#   continue_on_error: true
+
+# - steptype: UserInteractionStep
+#   step_name: I2C-04 TEMP_ALERT LED off check
+#   description: Operator confirms TEMP_ALERT LED is OFF or GREEN after threshold restore
+#   input_mapping:
+#     message:
+#       type: direct
+#       value: "I2C-04c: TEMP_ALERT threshold has been restored above room temperature.\nThe TEMP_ALERT LED on the EDA-05160 board should be OFF or GREEN.\nConfirm the LED is OFF or GREEN and click PASS, or click FAIL if the LED is still red or is OFF."
+#     image_path:
+#       type: direct
+#       value: TH80.jpg
+#     options:
+#       type: direct
+#       value:
+#         - 'PASS': 'PASS'
+#         - 'FAIL': 'FAIL'
+#   output_mapping:
+#     output:
+#       type: equals
+#       value: 'PASS'
+#   continue_on_error: true
+
+teardown_steps:
+
+- steptype: PythonModuleStep
+  step_name: FPGA state reset
+  description: Release SPI bus ownership and reset all acquisition channels unconditionally
+  action_type: method
+  module: teardown.py
+  method_name: fpga_reset
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+- steptype: SSHCloseStep
+  step_name: Disconnect SSH
+  description: Close SSH session to cfd-864-mfe5
+  continue_on_error: true
+
+
+
+
+---
+
+
+
+sequence_name: DIO_Tests
+description: DIO acceptance tests for MFE-DIO via RTM EDA-05159-V3-0 (DIN J6/J8/J10, RLY J11, PMOUT J12/J9/J7, DEBUG_PMOUT J5)
+parameters:
+  - slot
+locals:
+  slot: 3                      # set by the indexed SequenceStep in RTM_Tests (DIO slot 3)
+outputs: {}
+
+setup_steps:
+
+- steptype: SSHConnectStep
+  step_name: Connect to cfd-864-mfe5
+  description: Open SSH session to test target (credentials from globals)
+  continue_on_error: false
+
+- steptype: PythonModuleStep
+  step_name: DIO board init
+  description: "Initialise DIO board: dio.elf -m, -i 2, -M (sudo)"
+  action_type: method
+  module: dio_init.py
+  method_name: dio_init
+  input_mapping:
+    ssh_client:
+      type: global
+      global_name: ssh_client
+    path:
+      type: direct
+      value: /usr/local/lib/sambuca/firmware/pts/rtmv3_reliability_test
+  output_mapping:
+    passed:
+      type: passfail
+
+
+steps:
+
+- steptype: PythonModuleStep
+  step_name: PSU-01 Power-up and DIO register access
+  description: "Read CR/SR/DINPUT/ITLK via dioreg, non-destructive write/readback on ITLK"
+  action_type: method
+  module: tests/psu.py
+  method_name: test_dio_psu_01
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+
+- steptype: PythonModuleStep
+  step_name: PSU-02 PWR_EN disable check
+  description: "PWR_EN disable structural stub -- mechanism TBD (OI-08)"
+  action_type: method
+  module: tests/psu.py
+  method_name: test_dio_psu_02
+  input_mapping:
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+- steptype: UserInteractionStep
+  step_name: PSU-03 Operator LED visual check
+  description: Operator confirms DIO card power-status LEDs are illuminated after board power-up
+  input_mapping:
+    message:
+      type: direct
+      value: "PSU-03: Inspect all power-status LEDs on the DIO card (EDA-05158) and RTM (EDA-05159-V3-0).\nConfirm all power-status LEDs are illuminated and click PASS, or click FAIL if any LED is off."
+    image_path:
+      type: direct
+      value: dioOK.jpg
+    options:
+      type: direct
+      value:
+        - 'PASS': 'PASS'
+        - 'FAIL': 'FAIL'
+  output_mapping:
+    output:
+      type: equals
+      value: 'PASS'
+  continue_on_error: true
+  skip: true
+
+- steptype: PythonModuleStep
+  step_name: ID-01 Board UUID read
+  description: "Read EDA-05158 and EDA-05159 24AA025E48 UUIDs via at24 sysfs (RTM V3 EEPROM IC1 strapped to 0x52)"
+  action_type: method
+  module: tests/id.py
+  method_name: test_id_01
+  input_mapping:
+    ssh_client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+
+- steptype: PythonModuleStep
+  step_name: "DIN-01 DIN{channel}"
+  description: "Digital input DIN{channel} — toggle PXI-6515 DO, verify DINPUT bit change"
+  action_type: method
+  module: tests/din.py
+  method_name: test_din_01_ch
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+    pxi6515_device:
+      type: direct
+      value: PXI1Slot6
+    channel:
+      type: direct
+      value: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+              16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+      indexed: true
+  output_mapping:
+    passed:
+      type: passfail
+
+- steptype: PythonModuleStep
+  step_name: "DOUT-01 RL{rl}"
+  description: "Relay RL{rl} -- assert via DOUTPUT_TEST_VAL_0, verify COM/NO contact (RLY(2n-1)/RLY(2n) on J11) closure via PXI-6225 (Dev1) DIO loopback"
+  action_type: method
+  module: tests/dout.py
+  method_name: test_dout_01_relay
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+    usb6421_device:
+      type: direct
+      value: Dev1
+    rl:
+      type: direct
+      value: [1, 2, 3, 4, 5, 6]
+      indexed: true
+  output_mapping:
+    passed:
+      type: passfail
+
+- steptype: PythonModuleStep
+  step_name: "DOUT-02 PMOUT{channel}"
+  description: "PMOUT{channel} (J12/J9/J7) -- assert through gateware, verify contact closure via PXI-6515 DI"
+  action_type: method
+  module: tests/dout.py
+  method_name: test_dout_02_ssr
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    ssh_client:
+      type: global
+      global_name: ssh_client
+    pxi6515_device:
+      type: direct
+      value: PXI1Slot6
+    channel:
+      type: direct
+      value: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+              16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+      indexed: true
+  output_mapping:
+    passed:
+      type: passfail
+
+# Acceptance test plan #6 — DIN signal propagation delay (manual, oscilloscope required — not included)
+# - steptype: PythonModuleStep
+#   step_name: DIN signal propagation delay
+#   description: "MANUAL TEST — DIN propagation delay (acceptance test #6): loopback two DIN pins and measure delay through voltage translator and GPIO expander via oscilloscope"
+#   action_type: method
+#   module: tests/din.py
+#   method_name: test_din_delay
+#   input_mapping: {}
+#   output_mapping:
+#     passed:
+#       type: passfail
+#   continue_on_error: true
+
+# Acceptance test plan #8 — DOUT signal propagation delay (manual, oscilloscope required — not included)
+# - steptype: PythonModuleStep
+#   step_name: DOUT signal propagation delay
+#   description: "MANUAL TEST — DOUT propagation delay (acceptance test #8): trigger PMOUT/relay outputs and measure delay and overshoot via oscilloscope"
+#   action_type: method
+#   module: tests/dout.py
+#   method_name: test_dout_delay
+#   input_mapping: {}
+#   output_mapping:
+#     passed:
+#       type: passfail
+#   continue_on_error: true
+
+teardown_steps:
+
+- steptype: PythonModuleStep
+  step_name: DIO outputs off
+  description: De-assert all DIO relay outputs via ITLK register write
+  action_type: method
+  module: teardown.py
+  method_name: dio_outputs_off
+  input_mapping:
+    slot:
+      type: local
+      local_name: slot
+    client:
+      type: global
+      global_name: ssh_client
+  output_mapping:
+    passed:
+      type: passfail
+  continue_on_error: true
+
+- steptype: SSHCloseStep
+  step_name: Disconnect SSH
+  description: Close SSH session to cfd-864-mfe5
+  continue_on_error: true

@@ -19,10 +19,11 @@ import sys
 from collections.abc import Sequence
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication
 
 from pyhal.client import DEFAULT_PORT
+from pyhal.monitor.style import load_cern_logo
 from pyhal.monitor.window import MonitorWindow
 
 
@@ -42,6 +43,23 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _set_application_icon() -> None:
+    """
+    The CERN logo as the icon of every window the monitor opens.
+
+    On Windows the taskbar groups a window under its process's application ID, which for
+    a Python program is python.exe's - and shows python.exe's icon - unless the process
+    names one of its own. Naming it is what makes the taskbar show the logo too.
+    """
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CERN.pyhal.monitor")
+    pixmap = load_cern_logo()
+    if pixmap is not None:
+        QGuiApplication.setWindowIcon(QIcon(pixmap))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     arguments = parser.parse_args(argv)
@@ -49,6 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = QApplication.instance()
     if app is None:
         app = QApplication(sys.argv[:1])
+    _set_application_icon()
     # Light, also when Windows is in dark mode (user decision 2026-11-23).
     QGuiApplication.styleHints().setColorScheme(Qt.ColorScheme.Light)
     window = MonitorWindow(arguments.port, exit_with_hal=arguments.exit_with_hal)
