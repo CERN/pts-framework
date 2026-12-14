@@ -88,7 +88,10 @@ pypts = "pypts.launcher.startup:main"
 Repository = "https://gitlab.cern.ch/pts/framework/pypts"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["src", "src/pyhal/src"]
+# Regular packages only: src/pyhal/ itself (the HAL launcher and the package's own src/) has
+# no __init__.py and must not be found as a namespace package called pyhal.
+namespaces = false
 include = ["pypts", "pypts.*", "pyhal", "pyhal.*", "pyrade_xy_graph", "pyrade_xy_graph.*"]
 
 [tool.setuptools.package-data]
@@ -193,7 +196,7 @@ files = [
   "src/pypts/utilities",
   "src/pypts/hmi/hmi_client.py",
   "src/pypts/api",
-  "src/pyhal",
+  "src/pyhal/src/pyhal",
 ]
 
 # Deliberately not `strict`. The value here is in the message contract being
@@ -225,6 +228,21 @@ ignore_missing_imports = true
 # The SSH driver imports paramiko, which ships no type information.
 module = ["paramiko", "paramiko.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# numpy's own stubs use the `type` statement, which mypy refuses while checking as Python 3.11
+# (python_version above) - a syntax error that stops the whole check. Skipped, numpy's names
+# are Any here; the project still supports 3.11, so the target stays.
+module = ["numpy", "numpy.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
+
+[[tool.mypy.overrides]]
+# The copied CERN plot package (src/pyrade_xy_graph/, DEVIATIONS.md) is not ours to annotate:
+# reached through the GUI's imports, it is analysed for its types but its own errors are not
+# reported.
+module = ["pyrade_xy_graph", "pyrade_xy_graph.*"]
+follow_imports = "silent"
 
 [tool.acc_py_template]
 features = [

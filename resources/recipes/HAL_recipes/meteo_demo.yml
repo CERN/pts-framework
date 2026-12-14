@@ -20,9 +20,9 @@
 # "Device 'meteo_Meyrin' could not be opened: ... could not be reached" - which is
 # what an instrument that is switched off looks like too.
 #
-# The driver, src/pyhal/drivers/weather.py, is the template for a new one:
+# The driver, src/pyhal/src/pyhal/drivers/weather.py, is the template for a new one:
 # derive from a device type, read settings in connect(), release in teardown(),
-# every other public method is an operation. src/pyhal/pyhal.md has the rules.
+# every other public method is an operation. src/pyhal/src/pyhal/pyhal.md has the rules.
 name: Meteo demo
 description: A weather station on the internet, reached as a HAL device.
 version: 0.2

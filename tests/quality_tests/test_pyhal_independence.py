@@ -7,7 +7,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_pyhal_never_imports_pypts() -> None:
-    # Every import statement in src/pyhal, read with ast (no import executed).
+    # Every import statement in src/pyhal - the package and its launcher run_hal.py - read
+    # with ast (no import executed).
     offenders = []
     for path in sorted((REPO_ROOT / "src" / "pyhal").rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -23,4 +24,4 @@ def test_pyhal_never_imports_pypts() -> None:
 
 
 def test_pyhal_exists() -> None:
-    assert (REPO_ROOT / "src" / "pyhal" / "__init__.py").is_file()
+    assert (REPO_ROOT / "src" / "pyhal" / "src" / "pyhal" / "__init__.py").is_file()

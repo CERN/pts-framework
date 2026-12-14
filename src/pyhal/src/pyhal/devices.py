@@ -16,7 +16,7 @@ from typing import Any
 
 from pyhal.base_driver import LIFECYCLE_METHODS, DriverError
 from pyhal.bench import split_section
-from pyhal.connection_driver import CALL_TIMEOUT_S, ConnectionDriver
+from pyhal.connection_driver import CALL_TIMEOUT_S, TRACE_MAX_CHARS, ConnectionDriver
 
 log = logging.getLogger(__name__)
 
@@ -67,12 +67,21 @@ class Devices:
                 "the HAL server runs it itself."
             )
         device = self._open_device(name)
+        call = _call_text(operation, args, kwargs)
         try:
-            return device._call(operation, args, kwargs)
+            value = device._call(operation, args, kwargs)
         except DriverError as exc:
+            reason = str(exc)
+            # The driver's error already names the device and the operation: said once.
+            repeated = f"Device '{name}': '{operation}' failed: "
+            if reason.startswith(repeated):
+                reason = reason[len(repeated):]
+            log.info("Device '%s': %s failed: %s", name, call, reason)
             if not device._is_open():
                 self._rescue(name, device, exc)
             raise
+        log.info("Device '%s': %s -> %s", name, call, _shortened(value))
+        return value
 
     def recover(self, name: str) -> None:
         """Bring the device back: its driver's recover(), or a fresh process. Raises DriverError."""
@@ -120,6 +129,10 @@ class Devices:
             if not self.close(name):
                 failed.append(name)
         return failed
+
+    def drivers(self) -> dict[str, str]:
+        """Every bench device's driver as the bench file names it, by device name."""
+        return {name: section.get("driver", "") for name, section in self._sections.items()}
 
     def open_names(self) -> list[str]:
         """The names of the open devices, in the order they were opened."""
@@ -197,3 +210,22 @@ class Devices:
                 text = earlier + " " + text
             self._last_errors[name] = text
         return torn_down
+
+
+def _call_text(operation: str, args: list[Any], kwargs: dict[str, Any]) -> str:
+    """A call as the log shows it: `set_voltage(1, 5.0, channel=2)`, cut to TRACE_MAX_CHARS."""
+    parts = [repr(value) for value in args]
+    for key, value in kwargs.items():
+        parts.append(f"{key}={value!r}")
+    text = f"{operation}({', '.join(parts)})"
+    if len(text) > TRACE_MAX_CHARS:
+        return text[:TRACE_MAX_CHARS] + "..."
+    return text
+
+
+def _shortened(value: Any) -> str:
+    """repr(value), cut to TRACE_MAX_CHARS."""
+    text = repr(value)
+    if len(text) > TRACE_MAX_CHARS:
+        return text[:TRACE_MAX_CHARS] + "..."
+    return text

@@ -701,3 +701,57 @@ def test_two_log_files_started_in_one_second_do_not_collide(tmp_path, monkeypatc
         hal_log.stop_log_file(Path(first.name))
     assert root.level == level_before
     assert root.handlers == handlers_before
+
+
+# --- what the HAL logs at INFO (user decision 2026-12-03) ----------------------------------
+
+
+def _info_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+
+
+def _is_client_gone(line: str) -> bool:
+    # Not "Device 'loop1' disconnected.", which close_all logs too.
+    return line.startswith("Client ") and " disconnected: " in line
+
+
+def test_the_hal_logs_its_startup_clients_calls_and_close_all_at_info(start_hal, caplog):
+    caplog.set_level(logging.INFO, logger="pyhal")
+    hal = start_hal()
+    lines = _info_lines(caplog)
+    assert any(line.startswith(f"HAL server {messages.hal_version()}, pid ") for line in lines)
+    assert any(line.startswith("Bench '") and line.endswith("1 device(s).") for line in lines)
+    assert f"Bench device 'loop1': driver {LOOPBACK}." in lines
+
+    # A connection that only asks status - the monitor's poll - is never an INFO line.
+    poller = Client(hal.port)
+    assert isinstance(poller.request("status"), messages.StatusReport)
+    poller.close()
+    other = Client(hal.port)
+    assert isinstance(other.call("loop1", "echo", "hi"), messages.Result)
+    assert isinstance(other.request("close_all"), messages.ClosedAll)
+    other.close()
+    deadline = time.monotonic() + 10
+    while not [line for line in _info_lines(caplog) if _is_client_gone(line)]:
+        assert time.monotonic() < deadline, _info_lines(caplog)
+        time.sleep(0.02)
+    lines = _info_lines(caplog)
+    connected = [line for line in lines if " connected; " in line]
+    assert len(connected) == 1
+    assert connected[0].endswith("1 client(s) connected.")
+    assert "Device 'loop1': echo('hi') -> 'hi'" in lines
+    assert "Close all: every device was torn down." in lines
+    assert any(line.endswith("asked for 'close_all'.") for line in lines)
+    disconnected = [line for line in lines if _is_client_gone(line)]
+    assert len(disconnected) == 1
+
+
+def test_a_call_the_driver_refuses_is_logged_at_info(start_hal, caplog):
+    caplog.set_level(logging.INFO, logger="pyhal")
+    hal = start_hal()
+    other = Client(hal.port)
+    answer = other.call("loop1", "fail", "boom")
+    assert isinstance(answer, messages.Error)
+    lines = _info_lines(caplog)
+    assert "Device 'loop1': fail('boom') failed: RuntimeError: boom" in lines
+    other.close()

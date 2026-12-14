@@ -6,7 +6,7 @@
 # devices reached by logical name from bench_demo_tests.py. The same test
 # functions run without PyPTS from bench_demo_standalone.py.
 #
-# psu1 and dmm1 are simulated (src/pyhal/drivers/simulated.py): no hardware
+# psu1 and dmm1 are simulated (src/pyhal/src/pyhal/drivers/simulated.py): no hardware
 # needed. Declare the devices in bench.ini (beside config.ini):
 #
 #   [psu1]
@@ -22,8 +22,8 @@
 #   longitude = 6.05
 #
 # The weather step needs internet access; without it that step ends ERROR.
-# While it runs, the HAL monitor (python run_hal.py) shows the devices, and a
-# device's panel (double-click it) calls the same operations by hand.
+# While it runs, the HAL monitor (python src/pyhal/run_hal.py) shows the devices,
+# and a device's panel (double-click it) calls the same operations by hand.
 name: Bench demo
 description: A simulated supply and multimeter and a weather station, reached as HAL devices.
 version: 0.2

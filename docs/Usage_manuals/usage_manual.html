@@ -636,24 +636,40 @@ def read_kernel():
       torn down); <code>1</code> serving: the bench file cannot be read, or the client modes: a
       device was not torn down; <code>2</code> the client modes: no HAL answered (or it is
       already shutting down), and a usage error; <code>3</code> serving: the port cannot be used (taken, or reserved by the system).</li>
-  <li><strong>The HAL monitor</strong>: <code>python -m pyhal.monitor</code> opens a small, light window for the HAL on the port
-      (<code>--port N</code>, default 29555). It shows whether the HAL is running (green), busy
-      (amber, with what it runs and since when) or not reachable (grey), its pid, version, bench
-      file and log file, how many other clients are connected, the queued requests, and a table
-      of the devices (name, type, state, last error). It refreshes every second. Below is the
-      HAL's log, the latest 500 records, with a level filter (DEBUG, INFO, WARNING; INFO at
-      first); the times shown are when the monitor received each record, and a HAL that has
-      just been started shows its log from the point the monitor found it. The buttons
-      <em>Close all devices</em> and <em>Stop HAL</em> ask first (they act on every open device,
-      also those of other clients). The monitor <strong>never starts a HAL</strong>: with none
+  <li><strong>The HAL monitor</strong>: <code>python -m pyhal.monitor</code> opens a light window, in
+      the look of the PyPTS window, for the HAL on the port (<code>--port N</code>, default
+      29555). Its menu bar: <em>File</em> (<em>Open Config</em> opens the bench file the HAL
+      serves in your editor; <em>Exit</em>), <em>Info</em> (a click opens a small window with the
+      HAL's pid, version, bench file and log file) and <em>About</em> (<em>GitHub</em>,
+      <em>Wiki</em>, as in PyPTS). Under it the buttons <em>Open all devices</em> (opens every
+      device of the bench; those that cannot be opened are listed with the reason),
+      <em>Close all devices</em> and <em>Stop HAL</em> (the red X); the last two act on every
+      open device, also those of other clients. <em>Open all</em> and <em>Close all</em> act at
+      once; <em>Stop HAL</em> asks first. The red banner
+      on the right, as in PyPTS's engineering mode, is always there: what you do in the monitor
+      acts on the bench at once. Then a status line: running (green), busy (amber, with what it runs and since
+      when) or not reachable (grey), the clients connected, the queued requests and the last
+      refresh, every second. Each device is a box: a bar on top that is green when the device is
+      open, red when it failed (its last error in red under it) and grey when it is configured
+      but not opened, or when no HAL answers; the device's family as a coloured chip (PSU
+      orange, DMM blue, Scope purple, Load teal, SSH slate, Other sand; a device not opened yet
+      shows a grey <em>?</em>, since its family is known once it has been opened). The boxes
+      fill the rows and scroll when they do not fit; the CERN logo is a watermark behind them.
+      Below is the HAL's log as PyPTS shows its own: one button per level (DEBUG, INFO, WARNING,
+      ERROR; DEBUG off at first), a warning or error icon once one arrived, and the pin that
+      folds the log away. The log is shown from the HAL's start, with each record's own time:
+      the HAL's version, pid, port, bench and devices, every client that connects or leaves,
+      every operation called on a device with its arguments and result, what the drivers
+      change (an output switched, a level set, a command run) and how the HAL ends. PyPTS's
+      run log repeats these lines as <code>HAL: ...</code>. The monitor <strong>never starts a HAL</strong>: with none
       running it shows <em>not reachable</em> and picks one up as soon as it starts. It sends
       nothing on its own: closing its window leaves the HAL and its devices as they are. If the
       window is closed while <em>Close all</em> or <em>Stop</em> is still running, the monitor
       waits for it to finish before it exits. <code>python -m pyhal --bench FILE
       --window</code> starts a HAL that opens this window itself and closes it when the HAL
       stops.</li>
-  <li><strong>Device panels</strong>: in the HAL monitor, double-click a device (or select it
-      and press <em>Open device panel</em>) to open its panel, one window per device. The panel
+  <li><strong>Device panels</strong>: in the HAL monitor, double-click a device's box to open
+      its panel, one window per device. The panel
       opens the device and lists every operation its driver offers, each with its signature,
       its description, one field per parameter, a <em>Call</em> button and the result. Type
       text for <code>str</code>, a number for <code>int</code> / <code>float</code>,
@@ -671,10 +687,17 @@ def read_kernel():
       (<code>psu1</code>, <code>pyhal.drivers.simulated.SimulatedPsu</code>), a simulated
       multimeter (<code>dmm1</code>, <code>pyhal.drivers.simulated.SimulatedDmm</code>) and the
       weather station (<code>meteo_Meyrin</code>, needs internet); the <code>bench.ini</code>
-      sections are in the recipe's header.</li>
-  <li><strong>The HAL with its window, from a checkout</strong>: <code>python run_hal.py</code>
-      (no arguments), on PyPTS's own <code>bench.ini</code> (created from the template when it
-      is missing). With no HAL running it starts one in the background with its window
+      sections are in the recipe's header. <code>resources/recipes/HAL_recipes/bench_all_families.ini</code>
+      is a bench with one simulated device of every family (<code>SimulatedPsu</code>,
+      <code>SimulatedDmm</code>, <code>SimulatedScope</code>, <code>SimulatedLoad</code>,
+      <code>SimulatedSsh</code>, and the loopback as Other), for the HAL monitor:
+      <code>python src/pyhal/run_hal.py --bench
+      resources/recipes/HAL_recipes/bench_all_families.ini</code>.</li>
+  <li><strong>The HAL with its window, from a checkout</strong>: <code>python
+      src/pyhal/run_hal.py [--bench FILE]</code>. Without <code>--bench</code> it uses
+      PyPTS's own <code>bench.ini</code> (<code>%LOCALAPPDATA%\pypts\bench.ini</code> /
+      <code>~/.config/pypts/bench.ini</code>); it does not create it - a first PyPTS start
+      does. A missing or unreadable file stops it with the reason. With no HAL running it starts one in the background with its window
       (<code>python -m pyhal --window</code>) and returns; <strong>closing the window leaves
       the HAL running</strong> - stop it with the window's <em>Stop HAL</em> or <code>python -m
       pyhal --stop</code>. With a HAL already running it only opens the monitor on it.</li>

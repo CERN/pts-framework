@@ -47,7 +47,18 @@ switched off, starts from every row ticked and none selected.
 from collections.abc import Callable
 from uuid import UUID
 
-from PySide6.QtCore import QEvent, QModelIndex, QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QPoint,
+    QRect,
+    QRectF,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QBrush, QColor, QCursor, QFontMetrics, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -177,14 +188,17 @@ def arrow_box(option: QStyleOptionViewItem, widget: QWidget, depth: int) -> QRec
     text_rect = widget.style().subElementRect(
         QStyle.SubElement.SE_ItemViewItemText, option, widget
     )
-    metrics = QFontMetrics(option.font)
+    # PySide6's stubs do not declare QStyleOptionViewItem's fields (font, rect, text,
+    # displayAlignment); they exist at runtime and are the documented way to read one.
+    metrics = QFontMetrics(option.font)  # type: ignore[attr-defined]
     # The style draws the text this far inside its rectangle.
     margin = widget.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, widget)
     lead = metrics.horizontalAdvance(_INDENT * depth + _ARROW_LEAD)
     glyph_left = text_rect.left() + margin + lead
     glyph_width = metrics.horizontalAdvance(_FOLDED_ARROW)
-    flags = option.displayAlignment.value | Qt.TextFlag.TextWordWrap.value
-    block = metrics.boundingRect(text_rect, flags, option.text)
+    alignment = option.displayAlignment  # type: ignore[attr-defined]
+    flags = alignment.value | Qt.TextFlag.TextWordWrap.value
+    block = metrics.boundingRect(text_rect, flags, option.text)  # type: ignore[attr-defined]
     line_centre = block.top() + metrics.height() // 2
     side = max(glyph_width, metrics.ascent()) + 2 * _ARROW_BOX_PAD_PX
     centre = glyph_left + glyph_width // 2
@@ -205,7 +219,12 @@ class _FoldArrowDelegate(QStyledItemDelegate):
         self._table = table
         self.dark = False
 
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
         super().paint(painter, option, index)
         if not index.data(_GROUP_ROLE):
             return
@@ -685,9 +704,14 @@ class StepTableContent(QWidget):
         """The box round `row`'s fold arrow, in viewport coordinates."""
         index = self.table.model().index(row, 0)
         option = QStyleOptionViewItem()
-        option.rect = self.table.visualRect(index)
+        # PySide6's stubs do not declare the field; see the module's arrow_box().
+        option.rect = self.table.visualRect(index)  # type: ignore[attr-defined]
         self._name_delegate.initStyleOption(option, index)
-        depth = self.table.item(row, 0).data(_DEPTH_ROLE) or 0
+        item = self.table.item(row, 0)
+        if item is None:
+            depth = 0
+        else:
+            depth = item.data(_DEPTH_ROLE) or 0
         return arrow_box(option, self.table, depth)
 
     # --- The hover that opens the panel ---------------------------------------

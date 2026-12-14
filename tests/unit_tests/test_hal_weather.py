@@ -1,5 +1,5 @@
 """
-Unit tests for the Open-Meteo driver (src/pyhal/drivers/weather.py),
+Unit tests for the Open-Meteo driver (src/pyhal/src/pyhal/drivers/weather.py),
 in-process, with urllib's urlopen replaced - no network is needed.
 """
 

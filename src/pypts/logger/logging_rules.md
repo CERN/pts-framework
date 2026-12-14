@@ -237,7 +237,10 @@ Notes on that shape:
   reach this log through `core/hal_link.py`'s log sink: each record is logged on
   `pypts.core.hal_link` **at the level the HAL wrote it at**, as `HAL: <message>` - the one
   prefix this convention allows on an event line, because the line was written by another
-  program, and its wording is `pyhal`'s (`src/pyhal/pyhal.md`), not this file's.
+  program, and its wording is `pyhal`'s (`src/pyhal/src/pyhal/pyhal.md`), not this file's.
+  Since 2026-12-03 the HAL logs at INFO every operation a client calls, every client that
+  connects or leaves and what the drivers change (`pyhal.md`, *Logging*), so a run that uses
+  devices has one `HAL: Device '<name>': <call> -> <result>` INFO line per device call.
 
 ### 6.0a Each run is logged in its own folder
 

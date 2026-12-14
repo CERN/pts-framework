@@ -43,7 +43,7 @@ Module context files — **read before touching the module**:
 | `api/` | `api/api.md` |
 | `config_handler/` | `config_handler/config_handler.md` |
 | `core/` | `core/core.md` |
-| `src/pyhal/` (outside `src/pypts/`) | `src/pyhal/pyhal.md` |
+| `src/pyhal/` (outside `src/pypts/`) | `src/pyhal/src/pyhal/pyhal.md` |
 | `hmi/` (shared client, CLI) | `hmi/hmi.md` |
 | `hmi/gui/` | `hmi/gui/gui.md` |
 | `launcher/` | `launcher/launcher.md` |
@@ -102,9 +102,10 @@ src/pypts/
   utilities/     error handling, heartbeats, local storage, recent recipes
   stream_handler/   the stream container: named (x, y) streams the test code pushes, one CSV each
   helper_applications/  recipe_creator (incl. verificator), recipe_editor (v2)
-src/pyhal/           hardware layer, a package of its own (never imports pypts): the standalone HAL
-                     server (python -m pyhal, TCP on localhost), its client, the monitor window;
-                     devices by logical name, one driver process each, SSH driver; context file pyhal.md
+src/pyhal/           hardware layer, a package of its own (never imports pypts): run_hal.py (its
+                     launcher) and src/pyhal/ (the package): the standalone HAL server (python -m
+                     pyhal, TCP on localhost), its client, the monitor window; devices by logical
+                     name, one driver process each, SSH driver; context file pyhal.md
 src/pyrade_xy_graph/  copied plot package (CERN), later a dependency; deviations: DEVIATIONS.md
 resources/recipes/   one folder of demos per step type (<type>step_recipes/, HAL_recipes/,
                      stepimage_recipes/, stepgraph_recipes/), showcase_recipes/ (all of them:
@@ -142,8 +143,8 @@ python -m pypts                       # GUI (default)
 python -m pypts --mode cli            # CLI
 python -m pypts --mode headless --recipe x.yml [--sequence Name]   # exit codes: api/api.md
 python -m pypts --log-level TRACE     # the full message trace (TRACE is the shipped default)
-python run_pypts.py / run_recipe_creator.py / run_recipe_editor.py   # same, with src on the path
-python run_hal.py                     # start a HAL with its monitor window on PyPTS's bench.ini (created if missing), or open the monitor on a running one; closing the window leaves the HAL running
+python run_pypts.py / run_recipe_creator.py / run_recipe_editor.py   # same, with src and src/pyhal/src on the path
+python src/pyhal/run_hal.py [--bench FILE]   # start a HAL with its monitor window on FILE (default: PyPTS's bench.ini), or open the monitor on a running one; closing the window leaves the HAL running
 python -m pyhal --stop                # stop a running HAL (--close-all: close its devices, leave it running)
 ```
 
@@ -168,7 +169,8 @@ pytest tests          # unit_tests/ + functional_tests/ + quality_tests/
 
 `tests/quality_tests/` runs `ruff check src tests` (config in `[tool.ruff]`, line length 100)
 and `mypy` (scope in `[tool.mypy]`) as tests; CI has no separate lint or type-check job.
-`test_pyhal_independence.py` there fails on any `pypts` import inside `src/pyhal/`.
+`test_pyhal_independence.py` there fails on any `pypts` import inside `src/pyhal/` (the package
+and its launcher).
 
 2. **Documentation check** — re-read every document your change touches against the final
    code, and say in your report which ones you updated, or why none needed it.

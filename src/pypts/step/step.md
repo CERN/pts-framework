@@ -312,7 +312,7 @@ every outcome, abort included — what the old `teardown_steps` rule stood in fo
 client stays in the driver's own process. **What crosses is plain data only** (the HAL
 protocol's value domain): `None`, `bool`, `int`, `float`, `str`, `bytes`, `list` and `dict`
 with `str` keys; a tuple a driver returns reaches test code as a list, and a numpy value is
-refused with a `DriverError`. Details: `src/pyhal/pyhal.md` → *The protocol*.
+refused with a `DriverError`. Details: `src/pyhal/src/pyhal/pyhal.md` → *The protocol*.
 
 ### 2.8 `SequenceStep` → `Sequence` — reversed 2026-09-16, engine done (stage 1)
 

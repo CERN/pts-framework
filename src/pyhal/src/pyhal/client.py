@@ -535,7 +535,10 @@ class LogTail:
     know is INFO), the message as written after `time;level;name;`, its continuation lines
     joined by "\n".
 
-    start() notes the file's size: only what is written after it is passed. The thread
+    start() notes the file's size: only what is written after it is passed - or, with
+    `from_start=True` (the HAL monitor), nothing is skipped and the file is passed from its
+    first record. With `with_clock=True` the sink is called `sink(levelno, message, clock)`,
+    `clock` the record's own time of day as the HAL wrote it (`HH:MM:SS`). The thread
     `HAL log tail` reads every LOG_TAIL_POLL_S. A line counts once its `\n` is written. The
     thread holds the last record back until the next record's header or a quiet poll shows it
     is whole; drain() passes it at once. The drain and the thread share one lock, so no record
@@ -550,9 +553,20 @@ class LogTail:
     into the HAL's own log file: that record would be read back and passed to the sink again.
     """
 
-    def __init__(self, path: str, sink: Callable[[int, str], None]) -> None:
+    def __init__(
+        self,
+        path: str,
+        sink: Callable[..., None],
+        *,
+        from_start: bool = False,
+        with_clock: bool = False,
+    ) -> None:
         self._path = path
         self._sink = sink
+        self._from_start = from_start
+        self._with_clock = with_clock
+        #: The time of day of the record being read (`HH:MM:SS`), for `with_clock`.
+        self._clock = ""
         self._lock = threading.Lock()
         self._stopped = threading.Event()
         self._thread: threading.Thread | None = None
@@ -567,11 +581,13 @@ class LogTail:
         self._complained_sink = False
 
     def start(self) -> None:
-        """Note the file's size and start the thread."""
-        try:
-            self._offset = os.path.getsize(self._path)
-        except OSError:
-            self._offset = 0
+        """Note the file's size (unless `from_start`) and start the thread."""
+        self._offset = 0
+        if not self._from_start:
+            try:
+                self._offset = os.path.getsize(self._path)
+            except OSError:
+                self._offset = 0
         thread = threading.Thread(target=self._run, name="HAL log tail", daemon=True)
         self._thread = thread
         thread.start()
@@ -632,6 +648,8 @@ class LogTail:
         if RECORD_START.match(line):
             self._flush()
             parts = line.split(";", 3)
+            # "2026-11-23 10:15:00.123" -> "10:15:00".
+            self._clock = parts[0].partition(" ")[2].partition(".")[0]
             known = logging.getLevelName(parts[1])
             if isinstance(known, int):
                 self._level = known
@@ -650,7 +668,10 @@ class LogTail:
         level = self._level
         self._lines = []
         try:
-            self._sink(level, message)
+            if self._with_clock:
+                self._sink(level, message, self._clock)
+            else:
+                self._sink(level, message)
         except Exception as exc:  # noqa: BLE001 - a sink must not kill the tail
             if not self._complained_sink:
                 self._complained_sink = True

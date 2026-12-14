@@ -124,8 +124,9 @@ class InstanceServer(QObject):
         be in before any readyRead could be connected.
         """
         socket = self._server.nextPendingConnection()
+        # Qt returns null when no connection is pending; PySide6's stubs say it never does.
         if socket is None:
-            return
+            return  # type: ignore[unreachable]
         if not socket.bytesAvailable():
             socket.waitForReadyRead(CONNECT_TIMEOUT_MS)
         data = bytes(socket.readAll().data())

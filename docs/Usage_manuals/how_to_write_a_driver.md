@@ -124,8 +124,10 @@ def recover(self, config: dict[str, str]) -> None      # optional; default: tear
    code controls the device itself with functions from `pyhal`: `recover_device(device)`
    and `device_info(device)`.
 4. **Logging:** `log = logging.getLogger(__name__)`, `%`-style arguments
-   (`log.info("answered: %s", idn)`), never f-strings. INFO for what an operator should see,
-   DEBUG for the rest. `print()` output is logged at DEBUG.
+   (`log.info("answered: %s", idn)`), never f-strings. INFO for what the driver changes on the
+   instrument (a setting, an output switched, a command run), DEBUG for readings and the rest.
+   The HAL already logs every operation call with its arguments and result at INFO.
+   `print()` output is logged at DEBUG.
 5. **No `multiprocessing`** inside a driver (its process is a daemon; daemons cannot have
    children). Threads are allowed.
 6. **Vendor libraries** are imported at the top of the module, with an install hint:

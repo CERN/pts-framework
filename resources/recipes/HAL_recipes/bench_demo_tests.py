@@ -12,9 +12,10 @@ The same functions run two ways, unchanged:
   `outputs` judge);
 - in a plain script, bench_demo_standalone.py, with no PyPTS at all.
 
-Nothing here knows that psu1 and dmm1 are simulated (src/pyhal/drivers/simulated.py): swap
-their bench.ini sections for a real supply and meter whose drivers offer the same device-type
-verbs, and these functions do not change. The bench.ini sections are in bench_demo.yml's header.
+Nothing here knows that psu1 and dmm1 are simulated
+(src/pyhal/src/pyhal/drivers/simulated.py): swap their bench.ini sections for a real supply
+and meter whose drivers offer the same device-type verbs, and these functions do not change.
+The bench.ini sections are in bench_demo.yml's header.
 """
 
 from pyhal import get_device

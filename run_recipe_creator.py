@@ -6,8 +6,8 @@
 Starts the Recipe Creator, exactly as
 `python -m pypts.helper_applications.recipe_creator` does.
 
-`src` is put on the path first, so this works from a checkout even where pypts
-has not been installed into the interpreter running it.
+`src` and `src/pyhal/src` (the HAL package) are put on the path first, so this works from
+a checkout even where pypts has not been installed into the interpreter running it.
 """
 
 import pathlib
@@ -15,6 +15,7 @@ import sys
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
+sys.path.insert(0, str(REPO_ROOT / "src" / "pyhal" / "src"))
 
 from pypts.helper_applications.recipe_creator.recipe_creator_new import (  # noqa: E402
     main,  # needs the path set above

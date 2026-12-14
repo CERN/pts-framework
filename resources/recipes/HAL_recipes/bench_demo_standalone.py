@@ -15,7 +15,7 @@ get_device() works exactly as in test code PyPTS runs.
 - `--bench FILE`: the bench file; PyPTS's own bench.ini when not given (it needs the [psu1],
   [dmm1] and [meteo_Meyrin] sections of bench_demo.yml's header).
 - `--window`: when this script starts the HAL, start it with its monitor window. A HAL that
-  is already running (python run_hal.py) is used as it is, window or not.
+  is already running (python src/pyhal/run_hal.py) is used as it is, window or not.
 
 At the end the connection closes: a HAL this script started is stopped, and one it found
 running is asked to close every open device (`close_all`) - also a device a monitor panel

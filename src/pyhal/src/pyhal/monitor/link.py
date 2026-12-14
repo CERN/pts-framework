@@ -159,6 +159,20 @@ class MonitorLink:
             case _:
                 messages.unhandled(answer)
 
+    def open_all(self, names: list[str]) -> dict[str, str]:
+        """
+        Open every named device (one already open is reused), one after the other; the ones
+        that could not be opened, each with the HAL's reason. Never raises: no HAL answering is
+        every device's reason.
+        """
+        failed: dict[str, str] = {}
+        for name in names:
+            try:
+                self.open_device(name)
+            except DriverError as exc:
+                failed[name] = str(exc)
+        return failed
+
     def call(self, name: str, operation: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
         """
         One operation of a device, as test code would call it; its return value. Waits as long
@@ -238,17 +252,17 @@ class MonitorLink:
         with self._lock:
             self._drop()
 
-    def log_tail(self, sink: Callable[[int, str], None]) -> client.LogTail | None:
+    def log_tail(self, sink: Callable[[int, str, str], None]) -> client.LogTail | None:
         """
-        A started client.LogTail on the log file the last `hello` names, passing each new
-        record to sink(level, message); None before any `hello`, or when it names no log.
-        The caller stops it.
+        A started client.LogTail on the log file the last `hello` names, passing every record
+        from the file's first to sink(level, message, clock), `clock` the record's own time of
+        day; None before any `hello`, or when it names no log. The caller stops it.
         """
         with self._lock:
             hello = self.hello
         if hello is None or not hello.log:
             return None
-        tail = client.LogTail(hello.log, sink)
+        tail = client.LogTail(hello.log, sink, from_start=True, with_clock=True)
         tail.start()
         return tail
 

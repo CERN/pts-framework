@@ -260,14 +260,15 @@ def test_the_link_cannot_start_a_hal(make_link):
 
 def test_the_log_tail_follows_the_last_hellos_log(start_hal, make_link, tmp_path):
     log_file = tmp_path / "hal.log"
-    log_file.write_text("", encoding="utf-8")
+    # Written before the tail starts: the monitor's tail reads from the file's start.
+    log_file.write_text("2026-11-23 09:59:58.000;INFO;pyhal;the startup\n", encoding="utf-8")
     hal = start_hal(log_path=str(log_file))
     link = make_link(hal.port)
     # No hello yet: no log to follow.
-    assert link.log_tail(lambda level, message: None) is None
+    assert link.log_tail(lambda level, message, clock: None) is None
     assert link.status() is not None
-    records: list[tuple[int, str]] = []
-    tail = link.log_tail(lambda level, message: records.append((level, message)))
+    records: list[tuple[int, str, str]] = []
+    tail = link.log_tail(lambda level, message, clock: records.append((level, message, clock)))
     assert tail is not None
     try:
         with open(log_file, "a", encoding="utf-8") as handle:
@@ -275,7 +276,12 @@ def test_the_log_tail_follows_the_last_hellos_log(start_hal, make_link, tmp_path
         tail.drain()
     finally:
         tail.stop()
-    assert records == [(logging.WARNING, "a line")]
+    # The HAL in the test process logs into the file too: only the two lines written here.
+    mine = [record for record in records if record[1] in ("the startup", "a line")]
+    assert mine == [
+        (logging.INFO, "the startup", "09:59:58"),
+        (logging.WARNING, "a line", "10:00:00"),
+    ]
 
 
 def test_a_refused_stop_still_says_what_was_not_torn_down(start_hal, make_link, monkeypatch):
@@ -353,3 +359,16 @@ def test_the_panel_requests_raise_when_no_hal_answers(make_link):
         link.call("loop1", "echo", [1], {})
     with pytest.raises(DriverError, match="No HAL server answered"):
         link.close_device("loop1")
+
+
+def test_open_all_opens_each_and_names_those_that_failed(start_hal, make_link):
+    hal = start_hal(f"[loop1]\ndriver = {LOOPBACK}\n[bad]\ndriver = no.such.Driver\n")
+    link = make_link(hal.port)
+    failed = link.open_all(["loop1", "bad", "nobody"])
+    assert list(failed) == ["bad", "nobody"]
+    assert "could not be opened" in failed["bad"]
+    assert "No device 'nobody'" in failed["nobody"]
+    report = link.status()
+    assert report is not None
+    states = {row["name"]: row["state"] for row in report.devices}
+    assert states == {"loop1": "open", "bad": "failed"}

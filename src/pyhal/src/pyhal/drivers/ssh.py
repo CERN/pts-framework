@@ -14,8 +14,12 @@ Keys of its bench.ini section ([<name>], all text):
     connect_timeout_s    default 10
 
 Needs paramiko: pip install pts-framework[ssh].
+
+Logs at INFO what it does on the remote host - the session opened and closed, every command
+with its exit code, every file copied - as a new driver should log what it changes.
 """
 
+import logging
 from typing import Any
 
 try:
@@ -25,6 +29,8 @@ except ImportError as exc:
 
 from pyhal.base_driver import DriverError
 from pyhal.device_types import SSH
+
+logger = logging.getLogger(__name__)
 
 #: How a yes is written in bench.ini - the configuration's own vocabulary.
 TRUE_TEXT = ("1", "yes", "true", "on")
@@ -89,6 +95,7 @@ class SshDriver(SSH):
                 f"SSH connection to {username}@{host}:{port} failed: {exc}"
             ) from exc
         self._client = client
+        logger.info("SSH session open to %s@%s:%d.", username, host, port)
 
     def execute(self, command: str, timeout_s: float | None = None) -> dict[str, Any]:
         """Run one command and wait for it. Output is read before the exit status, so a
@@ -98,6 +105,7 @@ class SshDriver(SSH):
         out_text = stdout.read().decode("utf-8", errors="replace")
         err_text = stderr.read().decode("utf-8", errors="replace")
         exit_code = stdout.channel.recv_exit_status()
+        logger.info("SSH: '%s' exited with %d.", command, exit_code)
         return {"stdout": out_text, "stderr": err_text, "exit_code": exit_code}
 
     def put_file(self, local_path: str, remote_path: str) -> None:
@@ -106,6 +114,7 @@ class SshDriver(SSH):
             sftp.put(local_path, remote_path)
         finally:
             sftp.close()
+        logger.info("SSH: put %s to %s.", local_path, remote_path)
 
     def get_file(self, remote_path: str, local_path: str) -> None:
         sftp = self._connected().open_sftp()
@@ -113,11 +122,13 @@ class SshDriver(SSH):
             sftp.get(remote_path, local_path)
         finally:
             sftp.close()
+        logger.info("SSH: got %s to %s.", remote_path, local_path)
 
     def teardown(self) -> None:
         if self._client is not None:
             self._client.close()
             self._client = None
+            logger.info("SSH session closed.")
 
     def _connected(self) -> Any:
         if self._client is None:

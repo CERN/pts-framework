@@ -122,7 +122,7 @@ A **pass** is one execution of the run's sequence: one `RunSequence`.
   are (`step/step.md` §2.8). Also watches `report_metadata` globals and forwards `RunMetadata`
   updates to CORE.
 - **The run's devices** — `open_new_run()` enters `pyhal.run_scope()` for the run
-  (`src/pyhal/pyhal.md` → *The client*, *Lifetime*): the devices are on the HAL server, which
+  (`src/pyhal/src/pyhal/pyhal.md` → *The client*, *Lifetime*): the devices are on the HAL server, which
   CORE connected to at startup (`core/core.md` → *The HAL link*). On entry every run - also one
   that uses no device - waits for CORE's startup connect if that is still running: normally
   seconds (a start with the window, about 6 s), at most `CONNECT_WAIT_S`; a Stop is not acted on

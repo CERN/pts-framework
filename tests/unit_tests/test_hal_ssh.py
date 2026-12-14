@@ -1,5 +1,5 @@
 """
-Unit tests for the SSH driver (src/pyhal/drivers/ssh.py), in-process, with
+Unit tests for the SSH driver (src/pyhal/src/pyhal/drivers/ssh.py), in-process, with
 paramiko's SSHClient replaced by a mock - no host is needed. Skipped where
 paramiko is not installed (pip install pts-framework[ssh]).
 """

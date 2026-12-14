@@ -30,6 +30,13 @@ def read_kernel():
 
 ## Files
 
+`src/pyhal/` holds two things only: the launcher `run_hal.py` (*The monitor*) and the
+package's own `src/`, so the package itself is `src/pyhal/src/pyhal/` (user decision
+2026-12-03). The paths below are relative to that package folder. `pyproject.toml` finds
+packages in `src` and `src/pyhal/src` with `namespaces = false`: `src/pyhal/` has no
+`__init__.py`, so with only `src` on `sys.path` `import pyhal` would quietly find that folder
+as an empty namespace package - a checkout script puts `src/pyhal/src` on the path too.
+
 | File | Holds |
 |---|---|
 | `__init__.py` | The public API, import-light on purpose (a driver's `from pyhal import PSU` runs in every driver process): `BaseDriver`, `DriverError`, the six device types, `get_device`, `recover_device`, `device_info` are imported at once; `connect`, `run_scope`, `close_device`, `HalClient`, `DEFAULT_PORT`, `ConnectionDriver`, `DeviceInfo` are imported on first use (module `__getattr__`), so importing `pyhal` does not import `socket` |
@@ -42,8 +49,13 @@ def read_kernel():
 | `hal_log.py` | The HAL's own log file: `start_log_file()`, `stop_log_file()`, `default_log_dir()`, `LOG_FORMAT`, `RECORD_START`, `TRACE` (*Logs*) |
 | `__main__.py` | `python -m pyhal`: serve (with `--window`, its monitor window: `open_window()`, `close_window()`), `--close-all`, `--stop`; the exit handlers (`ExitHandlers`) |
 | `monitor/__init__.py` | Docstring only: the HAL monitor package. **The only place PySide6 is imported**; `pyhal` never imports `pyhal.monitor`, so `import pyhal` (every driver process runs it) stays light (*The monitor*) |
-| `monitor/link.py` | `MonitorLink`: the monitor's connections to the HAL, no Qt: `status()`, `close_all()`, `stop()`, `close()`, `log_tail()`, and the device panel's `open_device()`, `call()`, `close_device()`; `POLL_TIMEOUT_S` |
-| `monitor/window.py` | `MonitorWindow` (PySide6): the window, its poll timer, workers and log view, `exit_with_hal`, and its device panels (`open_panel()`, `panels`); `REFRESH_S`, `LOG_VIEW_MAX_LINES` |
+| `monitor/link.py` | `MonitorLink`: the monitor's connections to the HAL, no Qt: `status()`, `open_all()`, `close_all()`, `stop()`, `close()`, `log_tail()`, and the device panel's `open_device()`, `call()`, `close_device()`; `POLL_TIMEOUT_S` |
+| `monitor/window.py` | `MonitorWindow` (PySide6): the window - menus, toolbar, status line, the splitter of devices over log - its poll timer, workers, `exit_with_hal`, the log's pin (`set_log_collapsed()`), the Info window (`show_info()`) and its device panels (`open_panel()`, `panels`); `open_file()`, `open_url()`; `REFRESH_S`, `WINDOW_SIZE`, `LOG_START_HEIGHT`, `REPOSITORY_URL`, `DOCUMENTATION_URL` |
+| `monitor/device_grid.py` | `DeviceGrid` (a scroll area of `DeviceBox`es in a `FlowLayout`, the CERN logo as its watermark), `DeviceBox` (state bar, name, family chip, state, last error; a double-click emits its name); `BOX_WIDTH`, `BOX_HEIGHT`, `WATERMARK_HEIGHT`, `WATERMARK_OPACITY` |
+| `monitor/log_section.py` | `LogSection` (the LOG OUTPUT header: level buttons, worst-level icon, pin) and `LogPanel`, copied from PyPTS's GUI; `format_record()`, `LEVEL_GROUPS`, `DEFAULT_HIDDEN_GROUPS`, `MAX_SHOWN_LINES`, `MAX_REMEMBERED_LINES` |
+| `monitor/info_dialog.py` | `InfoDialog`: the HAL's pid, version, bench file and log file |
+| `monitor/style.py` | The monitor's look, copied from PyPTS's light theme: colours, `STATE_COLOURS`, `FAMILY_COLOURS`, `STYLESHEET`, the SVG icons, `svg_icon()`, `load_cern_logo()` |
+| `monitor/images/` | `CERN_Logo.png` (a copy of PyPTS's, with its `.license`), the watermark |
 | `monitor/device_panel.py` | `DevicePanel` (PySide6): one device's operations as forms to fill in and call (*Device panels*); `RESULT_LINES` |
 | `monitor/arguments.py` | The device panel's text, no Qt: `parse_value()`, `build_call()`, `signature_text()`, `field_hint()`, `format_result()`, `ArgumentError`; `RESULT_MAX_CHARS` |
 | `monitor/__main__.py` | `python -m pyhal.monitor [--port N] [--exit-with-hal]`; sets the light colour scheme |
@@ -54,9 +66,10 @@ def read_kernel():
 | `drivers/loopback.py` | `LoopbackDriver` (Other): no hardware; tests, demo, smoke check |
 | `drivers/ssh.py` | `SshDriver` (SSH): the reference driver, paramiko |
 | `drivers/weather.py` | `OpenMeteoDriver` (Other): a weather station on the internet, standard library only; the showcase driver |
-| `drivers/simulated.py` | `SimulatedPsu` (PSU) and `SimulatedDmm` (DMM): instruments in software, standard library only; demos, training, tests (*Simulated instruments*) |
+| `drivers/simulated.py` | `SimulatedPsu` (PSU), `SimulatedDmm` (DMM), `SimulatedScope` (Scope), `SimulatedLoad` (Load), `SimulatedSsh` (SSH): instruments in software, standard library only; demos, training, tests (*Simulated instruments*) |
 
-`pyhal` never imports `pypts` (quality test `tests/quality_tests/test_pyhal_independence.py`). It logs
+`pyhal` never imports `pypts`, nor does its launcher `run_hal.py` (quality test
+`tests/quality_tests/test_pyhal_independence.py`, over everything under `src/pyhal/`). It logs
 through `logging.getLogger(__name__)`: in the HAL server its records go to the HAL's own log
 file (*Logs*), which PyPTS re-logs as `HAL: ...` (`core/hal_link.py`); in a client's process
 (PyPTS's CORE, a script) the client's records go to that process's own logging.
@@ -169,7 +182,7 @@ answers `closed_all` with the names not torn down; a `shutdown` runs `close_all`
 
 ## The protocol
 
-Three layers, in `src/pyhal/protocol/`. A line is one message; the HAL is a server and a
+Three layers, in `protocol/`. A line is one message; the HAL is a server and a
 client is not; every request has exactly one answer, except `beat`, which has none.
 
 1. **Values** (`values.py`). What may cross: `None`, `bool`, `int`, `float`, `str`, `bytes`,
@@ -355,7 +368,10 @@ is a WARNING: `The HAL server did not take the close_all; devices may still be o
 the port is not 29555). A HAL that answers `error` (it is shutting down) and a listener that is
 not a HAL stay DEBUG.
 
-**The log tail.** `connect(log_sink=f)` starts a `LogTail` on the file `hello.log` names:
+**The log tail.** (`LogTail(path, sink, from_start=False, with_clock=False)`: the HAL monitor
+reads from the file's first record and has each record's own time passed as a third argument;
+a client's tail does neither.) `connect(log_sink=f)` starts a `LogTail` on the file `hello.log`
+names:
 `HAL log tail` reads it every `LOG_TAIL_POLL_S` and calls `f(level, message)` for each record
 written after the connect (D46). The sink must not call `drain()` or `stop()` and must not log
 into the HAL's own log file. A file that does not exist yet is tailed from its beginning once
@@ -370,7 +386,7 @@ python -m pyhal --stop [--port N]
 ```
 
 `python -m pyhal` is the HAL without a window; with `--window` it opens its monitor window
-(*The window* below). `run_hal.py` in the repository root starts it that way (*The monitor*).
+(*The window* below). `src/pyhal/run_hal.py` starts it that way (*The monitor*).
 
 Serving needs `--bench`; without it, and without `--close-all` or `--stop`, the command is a
 usage error (argparse's exit code 2). `--port` defaults to 29555, `--log-level` to INFO (a
@@ -415,7 +431,7 @@ process's children).
 
 A small standalone window for a running HAL, started with `python -m pyhal.monitor [--port N]
 [--exit-with-hal]`, by a HAL started with `--window` (its own window, *python -m pyhal*), or
-by `python run_hal.py` from a checkout (below). **It only connects to a HAL: it never starts
+by `python src/pyhal/run_hal.py [--bench FILE]` from a checkout (below). **It only connects to a HAL: it never starts
 one** (user decision 2026-11-24): a HAL is started by PyPTS, a script, `run_hal.py` or by hand.
 With no HAL answering it shows *not reachable* and keeps polling. It is always light:
 `__main__` sets `Qt.ColorScheme.Light`, whatever the system's scheme (user decision
@@ -423,18 +439,51 @@ With no HAL answering it shows *not reachable* and keeps polling. It is always l
 not need PyPTS. User decision 2026-11-23: standalone first; a later *View -> HAL* in PyPTS may
 open this window.
 
-**What it shows.** State (*running* green, *busy* amber, *not reachable* grey), pid, version,
-bench file, log file, the other clients connected (the status's `clients`: the window's poll
-asks only `status`, so the HAL does not count it, *The HAL server*), what the HAL is running
-and since when (`busy`), the queued requests and the time of the last refresh. A table of the
-devices: name, type, state, last error. A log view with the latest 500 records
-(`LOG_VIEW_MAX_LINES`) and a level filter DEBUG / INFO / WARNING, INFO by default.
+**What it shows** (user decisions 2026-12-03: minimal, and as close to PyPTS's window as
+`pyhal` can be without importing `pypts`; 1200 x 850 when it opens).
 
-**Buttons.** *Close all devices* and *Stop HAL* each ask first, and say that every open device
-is torn down, also those of other clients; they are enabled while a HAL answers. One action
-runs at a time, and the status bar shows its result; devices that were not torn down also open
-a warning. *Open device panel* (enabled while a HAL answers and a device is selected) opens the
-selected device's panel; so does a double-click on a device (*Device panels* below).
+- **The menu bar.** *File*: *Open Config* opens the bench file the HAL serves (the status's
+  `bench`) in the machine's editor (`open_file()`; enabled while a HAL answers), *Exit*
+  closes the window. *Info*, an entry with no menu: one click opens the Info window
+  (`info_dialog.py`) - pid, version, bench file, log file - updated by every poll while open.
+  *About*: *GitHub* and *Wiki*, the same addresses as PyPTS's About menu (a test keeps them
+  equal).
+- **The toolbar.** *Open all devices*, *Close all devices* and *Stop HAL* (a red X), below; in
+  its right corner,
+  always, PyPTS's red engineering banner (`ENGINEERING_BANNER_TEXT`, word for word): every
+  click in the monitor acts on the bench, outside any recipe.
+- **The status line.** State (*running* green, *busy* amber, *not reachable* grey), the
+  clients connected (the status's `clients`: the window's poll asks only `status`, so the HAL
+  does not count it, *The HAL server*), what the HAL is running and since when (`busy`), the
+  queued requests and the time of the last refresh.
+- **The devices** (`device_grid.py`), most of the window: one box per bench device, in the
+  HAL's order, in rows that reflow with the window's width, in a scroll area whose scroll bars
+  show when the boxes do not fit. A box has a bar on top in its state's colour (open green,
+  failed red, configured grey), the name, the family as a chip in the family's colour (PSU
+  orange, DMM blue, Scope purple, Load teal, SSH slate, Other sand; never pure red or green),
+  which also frames the box, the state and the last error in red (one line; the whole text in
+  its tooltip). The family is the status's `device_type`, which the HAL knows only once the
+  device has been opened: until then the chip is a grey *?* (*Known gaps*). While no HAL
+  answers the boxes stay as last seen, every bar grey and every state *not reachable*. The
+  CERN logo is a big, faint watermark in the top right corner, behind the boxes.
+- **The log** (`log_section.py`) under a splitter: PyPTS's LOG OUTPUT, copied - each line
+  `LEVEL    HH:MM:SS  message`, the level in its colour; one checkable button per group, DEBUG
+  (TRACE with it), INFO, WARNING, ERROR, DEBUG off when the window opens; the icon of the
+  worst level that arrived; the pin, which folds the log away to its header row and brings it
+  back at the height it had (`set_log_collapsed()`). At most `MAX_SHOWN_LINES` (2000) lines
+  are shown and `MAX_REMEMBERED_LINES` (10000) remembered, hidden ones included.
+
+The look is `style.py`'s: the values of PyPTS's light palette and stylesheet, copied; a
+change to PyPTS's look is not followed on its own (*Known gaps*).
+
+**Buttons.** *Open all devices* opens every device the last poll listed, one after the other
+(`MonitorLink.open_all()`: an `open` each, on short connections; one already open is reused),
+and *Close all devices* closes every open device; both act at once, without asking (user
+decisions 2026-12-03; *Close all*'s tooltip says that every open device is torn down, also
+those of other clients). *Stop HAL* asks first, and says the same. All three are enabled while
+a HAL answers. One action runs at a time, and the status bar shows its result; devices that
+could not be opened, with the HAL's reason, and devices that were not torn down also open a
+warning. A double-click on a device's box opens its panel (*Device panels* below).
 
 **Device panels** (`device_panel.py`, `arguments.py`; user decisions 2026-12-02). One window
 per device, kept in `MonitorWindow.panels`; asking again for an open one brings it to the
@@ -479,30 +528,38 @@ ends its own window at its exit (*python -m pyhal*, *The window*); this is the n
 that was killed without one.
 
 **It sends nothing on its own.** The monitor never sends `close_all` or `shutdown` except from
-its two buttons, after the user confirmed, and `open`, `call` and `close` only from a device
-panel, when its user opens it or presses one of its buttons. Its connections never send a parting request, so
+its two buttons (*Stop HAL* after the user confirmed), `open` only from *Open all devices* or a
+device panel, and `call` and `close` only from a device panel, when its user opens it or
+presses one of its buttons. Its connections never send a parting request, so
 closing the window - by hand, asking nothing - a failed poll or an exit leave the HAL and the
 bench alone (D36). Closing the window during *Close all* or *Stop* hides it, but the process
 waits for that action to finish (it logs `Waiting for ... to finish before the monitor
 exits.`), so a Stop that was pressed always completes.
 
-**The log view** tails the HAL's log file (`LogTail`, *The client*). The time in each line is
-when the monitor received the record, not the time in the HAL's log. A tail starts at the
-file's end, so the first lines of a HAL that has just been started are not shown. When another
-HAL comes up (another pid or log file), the view follows its new log file.
+**The log view** tails the HAL's log file (`LogTail`, *The client*) **from its first record**
+(`from_start=True`; user decision 2026-12-03), so the HAL's startup - its pid, version, port,
+bench and devices - is there when the window opens. The time in each line is the record's own,
+as the HAL wrote it (`with_clock=True`). When another HAL comes up (another pid or log file),
+the view is emptied and follows its new log file from its start.
 
-**`run_hal.py`** (repository root) takes no arguments (any: a message, exit 2). It puts `src`
-on the path, finds PyPTS's own `bench.ini` - created from the template when missing, by
-`pypts.config_handler.bench_config`, as a PyPTS start does - and prints its path and devices.
-An unusable bench file stops it with the reason (exit 1, `EXIT_BAD_BENCH`). Then, on the
-default port (`running_hal_pid()` asks `status` through a `MonitorLink`):
+**`run_hal.py`** (`src/pyhal/run_hal.py`, beside the package's `src/`) takes `--bench FILE`;
+without it, it uses PyPTS's bench file and says so (user decisions 2026-12-03).
+`default_bench_path()` works that path out with `platformdirs` (`user_config_dir("pypts",
+appauthor=False)` / `bench.ini`, `PYPTS_APP_NAME`), as `pypts.config_handler.file_locations`
+does: like the package, the launcher never imports `pypts` (`test_run_hal.py` keeps the two
+paths equal). It does not create a missing one - the template is PyPTS's. Any other argument
+is a usage error (exit 2, `EXIT_USAGE`). It puts `src/pyhal/src` on the path, reads the file
+with `read_bench()` and prints its path and devices; a missing or unreadable file stops it with
+the reason (exit 1, `EXIT_BAD_BENCH`). PyPTS passes its own bench path when it starts a HAL
+(`core/hal_link.py`). Then, on the default port (`running_hal_pid()` asks `status` through a `MonitorLink`):
 
 - no HAL answers: `start_hal(<it>, show_window=True)` starts a detached HAL with its window
   (`python -m pyhal --window`), prints its pid and returns (exit 0; a failed start: the reason,
   `EXIT_START_FAILED`, 1). The HAL keeps running when the window is closed; `python -m pyhal
   --stop` or the window's *Stop HAL* stops it;
 - a HAL answers: it says so and runs `pyhal.monitor.__main__.main([])` in its own process, a
-  viewer of that HAL; closing it leaves the HAL running.
+  viewer of that HAL; closing it leaves the HAL running. The bench file given is not compared with the one that HAL
+  serves.
 
 The launcher imports `pypts`; the package does not. PyPTS's `hal.show_window` setting chooses
 the window or none for a HAL that PyPTS starts (`core/hal_link.py`).
@@ -515,8 +572,10 @@ never by importing it.
 the pid the HAL's `hello` names, decides by the nonce, and sends no parting request (*The
 client*).
 
-**Extending.** A new field or button goes in `window.py`; anything that talks to the HAL goes
-in `link.py`, which has no Qt and is tested without a display.
+**Extending.** A new field, menu entry or button goes in `window.py`, a new part of a device
+box in `device_grid.py`, a colour in `style.py` (a new device family needs its entry in
+`FAMILY_COLOURS`, or it is grey); anything that talks to the HAL goes in `link.py`, which has
+no Qt and is tested without a display.
 
 ## Logs
 
@@ -534,9 +593,9 @@ level.
   (`LOG_FORMAT`). A record with several lines (a traceback) continues on lines that do not match
   `RECORD_START` (a line starting `YYYY-MM-DD HH:MM:SS.mmm;`), which is how a reader tells the next
   record from the rest of this one. The levels are the standard ones and `TRACE` (5).
-- **Content:** the devices' own lines at the levels *Logging* lists; the server's lines are DEBUG
-  (client connected, request run, exit) except the WARNINGs and ERRORs named above and the INFO
-  `The HAL server is running on ...` / `... has stopped.`
+- **Content:** the devices' own lines and the server's at the levels *Logging* lists; the rest
+  of the server's lines are DEBUG (a connection that only asks `status`, a request run, the
+  threads ending), except the WARNINGs and ERRORs named above.
 
 ## Configuration
 
@@ -681,8 +740,29 @@ lives; when that fails or the process is gone, teardown (`_close()`) and a fresh
 
 ## Logging
 
-The device lines below are written by the driver layer, which runs in the HAL server: they go
-into the HAL's log file (*Logs*).
+All of it goes into the HAL's log file (*Logs*). At the default level, INFO, the log tells
+what the HAL does (user decision 2026-12-03: it used to be almost empty at INFO):
+
+- **Startup** (`server.py`, `__main__.py`): `HAL server <version>, pid <pid>, listening on
+  127.0.0.1:<port>; log file '<path>'.`, `Bench '<path>': <n> device(s).`, one `Bench device
+  '<name>': driver <driver>.` per device, and `The HAL server is running on ...`.
+- **Clients** (`server.py`): `Client <n> connected; <m> client(s) connected.` when a connection
+  becomes a client (its first `beat` or request but `status`, *The HAL server*), and `Client <n>
+  disconnected: <why>; <k> queued request(s) of its dropped; <m> client(s) connected.` - the
+  watchdog's drops included. A connection that only asks `status` (the monitor's poll) is
+  DEBUG both ways.
+- **Calls** (`devices.py`, `Devices.call()`): every operation a client calls, `Device 'psu1':
+  set_voltage(1, 5.0) -> None`, or `Device 'psu1': set_voltage(1, 50.0) failed: <the
+  DriverError>`, arguments and result cut to `TRACE_MAX_CHARS`. PyPTS repeats each as `HAL:
+  ...` in its run log, at INFO (`core/hal_link.py`): one line per device call of a test.
+- **Ending devices and the HAL** (`server.py`): `Client <n> asked for 'close'` / `'close_all'` /
+  `'shutdown'`, `Close all: every device was torn down.` (or `not torn down: <names>.`), `The
+  HAL server is exiting: <reason>.`, `The exit teardown is done: ...`, `The HAL server on ...
+  has stopped.`
+- **The drivers' own lines**, at their own level: the shipped drivers log what they change at
+  INFO and their readings at DEBUG (*Writing a driver*, rule 4).
+
+The device lines below are written by the driver layer, which runs in the HAL server.
 
 INFO (technician): `Device 'x' connected.`, `Device 'x' disconnected.`,
 `Recovering device 'x'.`, `Device 'x' recovered.`, `Device 'x' was torn down on a fresh
@@ -692,8 +772,8 @@ again: ...` ERROR: `Device 'x' could not be torn down and may still be
 energised: ...`. Forwarded records are logged as `Device 'x': <message>`: at their own level
 when the logger is the driver's own module (or a child of it), and at DEBUG when another library
 logs below WARNING. Lines printed through `sys.stdout` / `sys.stderr` in the driver process are
-DEBUG (`Device 'x' printed: ...`), as are every call and its return value (cut to
-`TRACE_MAX_CHARS`) and tracebacks. The `connect` and `recover` trace shows the settings, and
+DEBUG (`Device 'x' printed: ...`), as are the driver layer's own trace of every call and its
+return value (cut to `TRACE_MAX_CHARS`; lifecycle calls included) and tracebacks. The `connect` and `recover` trace shows the settings, and
 ordinary calls their arguments, as given - nothing is masked.
 
 ## Writing a driver
@@ -715,7 +795,9 @@ changes both files too.
    HAL monitor's device panel is built from them (`describe_operations()`, *Device panels*) -
    the annotation decides how a typed value is read, the docstring is the help text. A method
    that implements a device-type verb inherits the device type's docstring when it has none.
-4. Log with `logging.getLogger(__name__)`. Any public method name is allowed - `close`,
+4. Log with `logging.getLogger(__name__)`: at INFO what the driver changes on the instrument
+   (a setting, an output switched, a command run, a file copied), at DEBUG its readings - the
+   shipped drivers do (user decision 2026-12-03). Any public method name is allowed - `close`,
    `open` and `name` included: ConnectionDriver keeps all its own members `_private`, so no
    name is reserved. Do not start
    `multiprocessing` processes from a
@@ -765,7 +847,8 @@ one device, `meteo_Meyrin`.
 ## Simulated instruments
 
 `drivers/simulated.py`, standard library only: instruments in software for demos, training and
-tests without a bench. They behave as the real thing does as far as test code can see: the
+tests without a bench, one of every device type that has verbs (Other has the loopback and
+the weather driver). They behave as the real thing does as far as test code can see: the
 device type's verbs, settings from the bench section, `DriverError` on a bad channel, value or
 range, a little Gaussian noise on every reading, and a teardown that leaves the instrument safe.
 
@@ -781,16 +864,38 @@ range, a little Gaussian noise on every reading, and a teardown that leaves the 
   `ac_amps_rms` (0.1), `resistance_ohms` (1000), `signal_hz` (50), `noise_pct` (0.1), `seed`.
   Until configured: `DC_VOLTS`, 10 V range, 100 points at 1000 Hz; at most `MAX_POINTS`
   (100 000) points.
+- **`SimulatedScope`** (Scope), plus `identify()` and `configuration(channel)`. Every channel
+  sees a sine of `signal_hz` with a peak of `amplitude_v` on `offset_v`, channel n shifted by
+  (n - 1) x 90 degrees. A waveform spans ten divisions of the timebase and is clipped at four
+  divisions above and below the middle (`SCOPE_DIVISIONS_ACROSS`, `SCOPE_DIVISIONS_UP`);
+  `measure_point()` is the signal's RMS value. Keys: `channels` (4), `signal_hz` (1000),
+  `amplitude_v` (1.0), `offset_v` (0.0), `noise_pct` (0.1, of the peak), `seed`. Until
+  configured: 1 V/div, 0.5 ms/div, 1000 points.
+- **`SimulatedLoad`** (Load), plus `identify()` and `status()` (`mode`, `level`, `input_on`,
+  `volts`, `amps`). It sinks from a source of `source_volts` behind `source_ohms`, so its
+  input voltage sags as it draws; CC draws its level in A, CV holds it in V, CR is it in ohm,
+  CP draws it in W (beyond the most the source can give, it draws that most); never more than
+  `max_amps`. A new mode starts at a level that draws (next to) nothing: 0 A, `max_volts`,
+  1 Mohm, 0 W. Keys: `source_volts` (12), `source_ohms` (0.5, above 0), `max_volts` (80),
+  `max_amps` (30), `noise_pct` (0.1), `seed`. Teardown switches the input off.
+- **`SimulatedSsh`** (SSH). A shell that knows `echo`, `hostname`, `whoami`, `uname` (`-r`,
+  `-a`), `pwd`, `ls`, `cat`, `true` and `false`; anything else answers exit code 127
+  (`COMMAND_NOT_FOUND`). `put_file()` keeps the file in memory, for `get_file()`, `ls` and
+  `cat`; a relative remote path is under `/home/<username>`. Keys: `host` (simulated-host),
+  `username` (tester), `kernel` (6.1.0-simulated, what `uname -r` answers). Every connect
+  starts with an empty remote disk.
 
 The **bench demo** uses them: `resources/recipes/HAL_recipes/bench_demo.yml` (PyPTS) and
 `bench_demo_standalone.py` (a plain script, `with pyhal.connect(bench):`) run the same test
 functions, `bench_demo_tests.py`, on `psu1`, `dmm1` and `meteo_Meyrin`; the bench sections are
-in the recipe's header.
+in the recipe's header. `resources/recipes/HAL_recipes/bench_all_families.ini` is a bench with
+one simulated device of every family (and the loopback as Other), for the HAL monitor
+(`python src/pyhal/run_hal.py --bench resources/recipes/HAL_recipes/bench_all_families.ini`).
 
 ## Packaging
 
 The core ships no driver library; `loopback.py`, `weather.py` and `simulated.py` need none. Extras: `[ssh]` paramiko, `[ni]` nidmm + hightime,
-`[serial]` pyserial, `[hardware]` all three. `.gitignore` carries `!/src/pyhal/drivers/`
+`[serial]` pyserial, `[hardware]` all three. `.gitignore` carries `!/src/pyhal/src/pyhal/drivers/`
 because its bare `drivers` rule would otherwise hide the shipped drivers.
 
 ## Known gaps
@@ -838,7 +943,12 @@ because its bare `drivers` rule would otherwise hide the shipped drivers.
     HAL before it has read the `shutdown`; the HAL then exits and the new client's calls fail
     (D28). Nothing stays open: the HAL's exit tears every device down.
 - No driver for a real PSU, DMM, Scope or Load ships yet: only the device-type bases and the
-  simulated PSU and DMM (*Simulated instruments*).
+  simulated instruments (*Simulated instruments*).
+- **The monitor's device families**: the HAL learns a device's type when it opens it, so the
+  monitor shows a device that was never opened with a grey *?* chip, not its family's colour.
+- **The monitor's look is a copy** of PyPTS's light theme (`monitor/style.py`,
+  `monitor/log_section.py`, the logo in `monitor/images/`): `pyhal` never imports `pypts`, so
+  a change to PyPTS's look is not followed on its own.
 - **Device panels** (*The monitor*): a panel's call is not checked against a run - clicking an
   operation during a PyPTS run that uses the same device interleaves with the test (user
   decision 2026-12-02; harmless for simulated devices, not for a real supply). A device a panel

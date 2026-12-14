@@ -1,7 +1,7 @@
 """
 A device panel: one device of the HAL, its operations offered as forms a person fills in and
-calls, each with its result beside it. Opened from the monitor window (double-click a device,
-or select it and press *Open device panel*); one window per device.
+calls, each with its result beside it. Opened from the monitor window (double-click a
+device's box); one window per device.
 
 **Generic.** The panel knows nothing of any driver. It opens the device and builds itself from
 the `opened` answer: one box per operation, titled with its signature, its docstring under the

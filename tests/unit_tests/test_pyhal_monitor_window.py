@@ -1,5 +1,5 @@
 """
-Unit tests for the HAL monitor's window (src/pyhal/monitor/window.py).
+Unit tests for the HAL monitor's window (src/pyhal/src/pyhal/monitor/window.py).
 
 Each test runs a HalServer in threads of the test process, on a free port, with real driver
 processes, as test_pyhal_monitor_link.py does; raw sockets stand in for the other clients.
@@ -19,7 +19,9 @@ import pytest
 from PySide6.QtCore import Qt, QTimer
 
 from pyhal import connection_driver
+from pyhal.hal_log import TRACE
 from pyhal.monitor import __main__ as monitor_main
+from pyhal.monitor import log_section, style
 from pyhal.monitor import window as window_module
 from pyhal.monitor.window import MonitorWindow
 from pyhal.protocol import codec, messages
@@ -116,12 +118,10 @@ def _marking_bench(tmp_path: Path) -> tuple[str, Path]:
 
 
 def _table(window: MonitorWindow) -> dict[str, list[str]]:
-    """The devices table: name -> [device type, state, last error]."""
+    """The device boxes: name -> [device type, state, last error]."""
     rows: dict[str, list[str]] = {}
-    table = window.devices_table
-    for row in range(table.rowCount()):
-        cells = [table.item(row, column).text() for column in range(table.columnCount())]
-        rows[cells[0]] = cells[1:]
+    for name, box in window.device_grid.boxes.items():
+        rows[name] = [box.device_type, box.state, box.last_error]
     return rows
 
 
@@ -193,11 +193,12 @@ def test_the_window_shows_the_hal_and_its_devices(start_hal, make_window, qtbot,
     }
     assert _table(window) == expected
     assert [cells[1] for cells in expected.values()] == ["configured", "open", "configured"]
-    # The table fills the window's width: the last column takes what the others leave.
-    table = window.devices_table
-    widths = sum(table.columnWidth(column) for column in range(table.columnCount()))
-    assert widths >= table.viewport().width() - 2
-    assert table.columnWidth(3) > table.columnWidth(0)
+    # The open device's family is known: its chip is in the family's colour.
+    box = window.device_grid.boxes["m1"]
+    assert box.family_chip.text() == "Other"
+    assert style.FAMILY_COLOURS["Other"] in box.styleSheet()
+    assert style.GREEN in box.state_bar.styleSheet()
+    assert style.GREY in window.device_grid.boxes["m2"].state_bar.styleSheet()
     assert window.close_all_button.isEnabled()
     assert window.stop_button.isEnabled()
     other.close()
@@ -235,7 +236,7 @@ def test_closing_the_window_leaves_the_bench_alone(start_hal, qtbot, tmp_path):
     spare.close()
 
 
-def test_close_all_asks_first_and_shows_the_result(
+def test_close_all_asks_nothing_and_shows_the_result(
     start_hal, make_window, qtbot, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(connection_driver, "RESCUE_TIMEOUT_S", 1.0)
@@ -246,12 +247,11 @@ def test_close_all_asks_first_and_shows_the_result(
     assert isinstance(other.request("open", device="m2"), messages.Opened)
     Path(str(marks) + ".tdhang.m2").write_text("", encoding="utf-8")
     questions: list[str] = []
-    answers = [False, True]
     warnings: list[str] = []
 
     def confirm(parent, title, text):
         questions.append(text)
-        return answers.pop(0)
+        return False
 
     def warn(parent, title, text):
         warnings.append(text)
@@ -260,15 +260,12 @@ def test_close_all_asks_first_and_shows_the_result(
     monkeypatch.setattr(window_module, "warn", warn)
     window = make_window(hal.port)
     qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
-    # Answered No: nothing is sent.
+    assert window.engineering_banner.text() == window_module.ENGINEERING_BANNER_TEXT
+    tooltip = window.close_all_button.toolTip()
+    assert "Every open device is torn down, also those of other clients." in tooltip
+    # No question: the click closes every device.
     qtbot.mouseClick(window.close_all_button, Qt.MouseButton.LeftButton)
-    assert len(questions) == 1
-    assert "Every open device is torn down, also those of other clients." in questions[0]
-    assert window.close_all_button.isEnabled()
-    assert other.request("info", device="m1").is_open is True
-    # Answered Yes.
-    qtbot.mouseClick(window.close_all_button, Qt.MouseButton.LeftButton)
-    assert len(questions) == 2
+    assert questions == []
     qtbot.waitUntil(lambda: warnings != [], timeout=60000)
     assert "m2" in warnings[0]
     assert "Not torn down: m2" in window.statusBar().currentMessage()
@@ -338,43 +335,67 @@ def test_the_log_view_shows_new_records_and_filters_by_level(
         _record(handle, "WARNING", "a warning line")
         _record(handle, "ERROR", "an error line")
         _record(handle, "INFO", "the last line")
-    qtbot.waitUntil(lambda: "the last line" in window.log_view.toPlainText(), timeout=WAIT_MS)
-    # INFO by default.
-    assert window.level_filter.currentText() == "INFO"
-    lines = window.log_view.toPlainText().splitlines()
-    assert [line.split(" ", 1)[1] for line in lines] == [
-        "INFO an info line",
-        "WARNING a warning line",
-        "ERROR an error line",
-        "INFO the last line",
+    qtbot.waitUntil(lambda: "the last line" in window.log_panel.toPlainText(), timeout=WAIT_MS)
+    # DEBUG hidden by default; the level first, then the time the record arrived.
+    buttons = window.log_section.filter_buttons
+    assert not buttons["DEBUG"].isChecked()
+    assert all(buttons[group].isChecked() for group in ("INFO", "WARNING", "ERROR"))
+    lines = window.log_panel.toPlainText().splitlines()
+    width = log_section.LEVEL_WIDTH
+    assert [(line.split()[0], line[width:].split("  ", 1)[1]) for line in lines] == [
+        ("INFO", "an info line"),
+        ("WARNING", "a warning line"),
+        ("ERROR", "an error line"),
+        ("INFO", "the last line"),
     ]
-    assert len(lines[0].split(" ", 1)[0]) == len("10:00:00")
-    html = window.log_view.document().toHtml()
-    assert window_module.AMBER in html
-    assert window_module.RED in html
-    window.level_filter.setCurrentText("WARNING")
-    assert [line.split(" ", 1)[1] for line in window.log_view.toPlainText().splitlines()] == [
-        "WARNING a warning line",
-        "ERROR an error line",
+    assert len(lines[0][log_section.LEVEL_WIDTH :].split()[0]) == len("10:00:00")
+    # The worst level seen shows as an icon by the title.
+    assert window.log_panel.worst_level == "ERROR"
+    assert window.log_section.alert_icon.isVisibleTo(window)
+    buttons["INFO"].click()
+    assert [line.split()[0] for line in window.log_panel.toPlainText().splitlines()] == [
+        "WARNING",
+        "ERROR",
     ]
-    window.level_filter.setCurrentText("DEBUG")
-    assert len(window.log_view.toPlainText().splitlines()) == 5
-    assert "DEBUG a debug line" in window.log_view.toPlainText()
+    buttons["DEBUG"].click()
+    buttons["INFO"].click()
+    assert len(window.log_panel.toPlainText().splitlines()) == 5
+    assert "a debug line" in window.log_panel.toPlainText()
 
 
 def test_the_log_view_keeps_at_most_its_maximum(make_window, qtbot):
     window = make_window(_free_port())
-    for number in range(window_module.LOG_VIEW_MAX_LINES + 20):
+    for number in range(log_section.MAX_SHOWN_LINES + 20):
         window.add_log_record(logging.INFO, "10:00:00", f"line {number}")
-    lines = window.log_view.toPlainText().splitlines()
-    assert len(lines) == window_module.LOG_VIEW_MAX_LINES
-    assert lines[-1].endswith(f"line {window_module.LOG_VIEW_MAX_LINES + 19}")
+    lines = window.log_panel.toPlainText().splitlines()
+    # Every line ends with a newline, so the last of the blocks the panel keeps is empty.
+    assert len(lines) == log_section.MAX_SHOWN_LINES - 1
+    assert lines[-1].endswith(f"line {log_section.MAX_SHOWN_LINES + 19}")
+
+
+def test_a_trace_record_is_in_the_debug_group(make_window, qtbot):
+    window = make_window(_free_port())
+    window.add_log_record(TRACE, "10:00:00", "a trace line")
+    assert window.log_panel.toPlainText() == ""
+    window.log_section.filter_buttons["DEBUG"].click()
+    assert window.log_panel.toPlainText().startswith("TRACE")
+
+
+def test_the_pin_folds_the_log_away_and_back(make_window, qtbot):
+    window = make_window(_free_port())
+    devices_before = window.splitter.sizes()[0]
+    window.log_section.pin_button.click()
+    assert window.is_log_collapsed()
+    assert window.splitter.sizes()[0] > devices_before
+    window.log_section.pin_button.click()
+    assert not window.is_log_collapsed()
+    assert window.splitter.sizes()[0] == devices_before
 
 
 def test_a_multi_line_record_keeps_its_indentation(make_window, qtbot):
     window = make_window(_free_port())
     window.add_log_record(logging.ERROR, "10:00:00", "Traceback:\n    File x, line 1\n  raise")
-    text = window.log_view.toPlainText()
+    text = window.log_panel.toPlainText()
     assert "    File x, line 1" in text
     assert "  raise" in text
 
@@ -475,7 +496,7 @@ def test_the_log_view_follows_a_new_hal(start_hal, make_window, qtbot, tmp_path)
     with open(log_b, "a", encoding="utf-8") as handle:
         _record(handle, "INFO", "a line of the new HAL")
     qtbot.waitUntil(
-        lambda: "a line of the new HAL" in window.log_view.toPlainText(), timeout=WAIT_MS
+        lambda: "a line of the new HAL" in window.log_panel.toPlainText(), timeout=WAIT_MS
     )
 
 
@@ -662,17 +683,86 @@ def _close_panel(panel) -> None:
     assert panel.wait_for_workers(30), "a worker of the panel did not end"
 
 
-def test_the_panel_button_needs_a_selected_device(start_hal, make_window, qtbot):
+def test_a_double_click_on_a_box_opens_its_panel(start_hal, make_window, qtbot):
     hal = start_hal()
     window = make_window(hal.port)
     qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
-    assert not window.panel_button.isEnabled()
-    window.devices_table.selectRow(0)
-    assert window.panel_button.isEnabled()
-    window.panel_button.click()
+    box = window.device_grid.boxes["loop1"]
+    qtbot.mouseDClick(box, Qt.MouseButton.LeftButton)
     panel = window.panels["loop1"]
     assert panel.isVisible()
     _close_panel(panel)
+
+
+# --- the menus and the boxes -----------------------------------------------------------
+
+
+def test_info_shows_the_hal_and_open_config_opens_its_bench(
+    start_hal, make_window, qtbot, monkeypatch, tmp_path
+):
+    opened: list[str] = []
+    monkeypatch.setattr(window_module, "open_file", opened.append)
+    window = make_window(_free_port())
+    qtbot.waitUntil(lambda: window.state_label.text() == "not reachable", timeout=WAIT_MS)
+    assert not window.open_config_action.isEnabled()
+
+    hal = start_hal()
+    window = make_window(hal.port)
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    info = window.show_info()
+    assert info.isVisible()
+    assert info.pid_label.text() == str(os.getpid())
+    assert window.open_config_action.isEnabled()
+    window.open_config_action.trigger()
+    assert opened == [str((tmp_path / "bench.ini").resolve())]
+
+
+def test_about_opens_the_same_addresses_as_pypts(make_window, qtbot, monkeypatch):
+    # pyhal never imports pypts; the test may, to keep the two the same.
+    from pypts.hmi.gui import gui
+
+    opened: list[str] = []
+    monkeypatch.setattr(window_module, "open_url", opened.append)
+    window = make_window(_free_port())
+    window.repository_action.trigger()
+    window.documentation_action.trigger()
+    assert opened == [gui._REPOSITORY_URL, gui._DOCUMENTATION_URL]
+    assert [action.text() for action in window.menuBar().actions()] == ["File", "Info", "About"]
+
+
+def test_the_boxes_go_grey_when_the_hal_goes(start_hal, make_window, qtbot, monkeypatch):
+    hal = start_hal()
+    real_status = window_module.MonitorLink.status
+    gone = {"yes": False}
+
+    def status(link):
+        if gone["yes"]:
+            return None
+        return real_status(link)
+
+    monkeypatch.setattr(window_module.MonitorLink, "status", status)
+    window = make_window(hal.port)
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    gone["yes"] = True
+    qtbot.waitUntil(lambda: window.state_label.text() == "not reachable", timeout=WAIT_MS)
+    box = window.device_grid.boxes["loop1"]
+    assert box.state == "not reachable"
+    assert style.GREY in box.state_bar.styleSheet()
+    assert window.info.pid_label.text() == "-"
+
+
+def test_the_boxes_reflow_and_scroll(make_window, qtbot):
+    window = make_window(_free_port())
+    rows = [
+        {"name": f"dev{index}", "device_type": "PSU", "state": "open", "last_error": None}
+        for index in range(40)
+    ]
+    window.device_grid.show_devices(rows)
+    qtbot.waitUntil(lambda: window.device_grid.verticalScrollBar().maximum() > 0, timeout=WAIT_MS)
+    assert list(window.device_grid.boxes) == [row["name"] for row in rows]
+    # Fewer devices, in another order: the boxes follow.
+    window.device_grid.show_devices([rows[3], rows[1]])
+    assert list(window.device_grid.boxes) == ["dev3", "dev1"]
 
 
 def test_a_panel_offers_every_operation_and_calls_it(start_hal, make_window, qtbot):
@@ -761,3 +851,22 @@ def test_closing_the_monitor_closes_its_panels(start_hal, qtbot):
     assert not panel.isVisible()
     assert panel.wait_for_workers(30)
     assert window.wait_for_workers(30)
+
+
+def test_open_all_asks_nothing_and_opens_every_device(start_hal, make_window, qtbot, monkeypatch):
+    questions: list[str] = []
+    warnings: list[str] = []
+    monkeypatch.setattr(window_module, "confirm", lambda p, t, text: questions.append(text))
+    monkeypatch.setattr(window_module, "warn", lambda p, t, text: warnings.append(text))
+    hal = start_hal(f"[loop1]\ndriver = {LOOPBACK}\n[bad]\ndriver = no.such.Driver\n")
+    window = make_window(hal.port)
+    qtbot.waitUntil(lambda: window.state_label.text() == "running", timeout=WAIT_MS)
+    assert window.open_all_button.isEnabled()
+    qtbot.mouseClick(window.open_all_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: warnings != [], timeout=60000)
+    assert questions == []
+    assert "bad: " in warnings[0]
+    assert "loop1" not in warnings[0]
+    assert "could not open bad" in window.statusBar().currentMessage()
+    qtbot.waitUntil(lambda: _table(window)["loop1"][1] == "open", timeout=WAIT_MS)
+    assert _table(window)["bad"][1] == "failed"

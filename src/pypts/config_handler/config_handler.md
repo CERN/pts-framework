@@ -138,7 +138,7 @@ settings: the Settings dialog does not offer them and CORE refuses a
   ordinary values the user may edit, and nothing recomputes them.
 
 **Devices are not in this file.** The bench's devices are declared in `bench.ini` — one
-bare-named section per device, read by `bench_config.py` (`src/pyhal/pyhal.md` → *Configuration*).
+bare-named section per device, read by `bench_config.py` (`src/pyhal/src/pyhal/pyhal.md` → *Configuration*).
 A leftover `[hardware.<logical name>]` section in `config.ini` is an unknown section like
 any other: kept verbatim, returned as text, reported once at WARNING, consumed by nothing —
 the nudge to move the device to `bench.ini`.

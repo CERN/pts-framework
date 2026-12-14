@@ -512,7 +512,7 @@ never recovers on its own.</li>
 <summary>5.3 Logging and printing</summary>
 <p>Log with <code>logging.getLogger(__name__)</code>. Your driver's records keep their level
 in the HAL's log, prefixed <code>Device 'psu1': ...</code>, and PyPTS repeats them in its run
-log as <code>HAL: Device 'psu1': ...</code> — INFO and above reaches the technician's panel, so log at INFO what an operator should see and keep the chatter at DEBUG.
+log as <code>HAL: Device 'psu1': ...</code> — INFO and above reaches the technician's panel, so log at INFO what your driver changes on the instrument (a setting, an output switched, a command run) and keep readings and chatter at DEBUG, as the shipped drivers do. The HAL itself already logs every operation called, with its arguments and result.
 Of course, use WARNING and ERROR levels as you see fit.</p>
 
 </details>
@@ -555,7 +555,7 @@ literal;</li>
     """Set the output voltage of a channel, 0 to 30 V."""
 </code></pre>
 <p>A method that implements a verb of its device type inherits the type's docstring when it has
-none. <code>pyhal.drivers.simulated</code> (a simulated supply and multimeter) shows the
+none. <code>pyhal.drivers.simulated</code> (a simulated supply, multimeter, scope, load and shell) shows the
 pattern.</p>
 </details>
 
@@ -663,12 +663,13 @@ installation can name it in <code>bench.ini</code>, it goes into the HAL's own d
 beside <code>ssh.py</code>, <code>weather.py</code> and <code>loopback.py</code>.</p>
 <p><b>Where the HAL is:</b> it has no repository of its own. It is part of the PyPTS project,
 <a href="https://github.com/CERN/pts-framework">github.com/CERN/pts-framework</a>, in
-<code>src/pyhal/</code>, and its drivers are in <code>src/pyhal/drivers/</code>. Clone
+<code>src/pyhal/src/pyhal/</code>, and its drivers are in
+<code>src/pyhal/src/pyhal/drivers/</code>. Clone
 that project and add the driver there:</p>
 <pre><code class="sh">git clone https://github.com/CERN/pts-framework.git
 </code></pre>
 <ol>
-<li>Put the file at <code>src/pyhal/drivers/acme_psu.py</code>, one module per driver.
+<li>Put the file at <code>src/pyhal/src/pyhal/drivers/acme_psu.py</code>, one module per driver.
 It needs no SPDX header (<code>reuse.toml</code> covers <code>src/pyhal/**/*.py</code>), and
 <code>.gitignore</code> already keeps the folder in git.</li>
 <li><code>bench.ini</code> then names it by its dotted path instead of a file:
@@ -682,7 +683,7 @@ import the driver from <code>drivers/__init__.py</code>: that package imports no
 drivers, so a missing library breaks only the driver that needs it.</li>
 <li>Its tests go in <code>tests/unit_tests/test_hal_acme_psu.py</code>, the two kinds
 above.</li>
-<li>Document it in <code>src/pyhal/pyhal.md</code>: a row in the <i>Files</i> table, a
+<li>Document it in <code>src/pyhal/src/pyhal/pyhal.md</code>: a row in the <i>Files</i> table, a
 section with its keys and verbs (like <i>SSH</i> and <i>Weather</i>), and its extra under
 <i>Packaging</i>.</li>
 </ol>
@@ -720,7 +721,7 @@ of the technician's panel.</td></tr>
 help.</td></tr>
 </table>
 
-<p class="sub">This guide mirrors <code>src/pyhal/pyhal.md</code> (<i>Writing a driver</i>);
+<p class="sub">This guide mirrors <code>src/pyhal/src/pyhal/pyhal.md</code> (<i>Writing a driver</i>);
 when the hardware layer changes, both change.</p>
 
 </div>

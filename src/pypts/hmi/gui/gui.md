@@ -861,7 +861,7 @@ Edit > Settings (or View > Appearance) -> GUI._open_settings()
 `[logging]` level, say) or of `bench.ini` (a device section) takes effect without leaving
 pypts by hand — both files are read once per start. A `bench.ini` edit needs a fresh HAL
 server too, which the restart gives only when this pypts started the HAL (its close stops it);
-a HAL that was already running keeps its devices (`src/pyhal/pyhal.md` → *Configuration*). No question; greyed out
+a HAL that was already running keeps its devices (`src/pyhal/src/pyhal/pyhal.md` → *Configuration*). No question; greyed out
 from `show_run_started()` to `show_run_finished()`. The new window opens with no recipe.
 `restart(reason)` logs `reason` at INFO; Restore default settings passes
 `"pypts is restarting, so the default settings apply."`.

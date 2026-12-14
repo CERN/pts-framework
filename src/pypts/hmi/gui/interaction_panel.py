@@ -139,7 +139,7 @@ class InteractionPanel(QWidget):
 
         self._frame = QFrame()
         self._frame.setObjectName("interactionFrame")
-        self._frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout.addWidget(self._frame)
 
         self._inner = QVBoxLayout(self._frame)
@@ -157,7 +157,7 @@ class InteractionPanel(QWidget):
         # Above the end-of-run badges, on the left: the run's recipe and run
         # time (run_info_text()). Shown exactly with the badges.
         self.run_info_label = QLabel()
-        self.run_info_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.run_info_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.run_info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.run_info_label.setVisible(False)
         self._inner.addWidget(self.run_info_label)
@@ -183,7 +183,7 @@ class InteractionPanel(QWidget):
         # During a run it is hidden when no picture applies - the step card
         # above says everything (gui.md §18); show_no_picture().
         self.image_label = QLabel()
-        self.image_label.setAlignment(Qt.AlignCenter)
+        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setMinimumHeight(220)
         self._inner.addWidget(self.image_label, stretch=1)
 
@@ -199,7 +199,7 @@ class InteractionPanel(QWidget):
         # path can be selected, so it can be copied into a file browser.
         self.missing_image_label = QLabel()
         self.missing_image_label.setWordWrap(True)
-        self.missing_image_label.setAlignment(Qt.AlignCenter)
+        self.missing_image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.missing_image_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )

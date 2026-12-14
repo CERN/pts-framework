@@ -29,7 +29,7 @@ from pyhal.protocol import codec, messages
 from pyhal.server import HalServer
 
 LOOPBACK = "pyhal.drivers.loopback.LoopbackDriver"
-SRC = Path(__file__).resolve().parents[2] / "src"
+SRC = Path(__file__).resolve().parents[2] / "src" / "pyhal" / "src"
 
 
 class RawClient:

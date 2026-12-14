@@ -100,13 +100,13 @@ class _FileRow:
     """One of the run's files: what it is, its name, and Open."""
 
     def __init__(self, grid: QGridLayout, row: int, name: str, on_open) -> None:
+        self.path = ""
         self.name_label = QLabel(name)
         self.path_label = QLabel()
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.open_button = QPushButton("Open")
         self.open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_button.clicked.connect(lambda _checked=False: on_open(self.path))
-        self.path = ""
         grid.addWidget(self.name_label, row, 0)
         grid.addWidget(self.path_label, row, 1)
         grid.addWidget(self.open_button, row, 2)

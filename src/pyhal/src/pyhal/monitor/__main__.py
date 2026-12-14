@@ -7,7 +7,8 @@ Starts the HAL monitor window.
 
 The window only connects to a HAL on the port: it never starts one (user decision
 2026-11-24). With no HAL answering it shows *not reachable* and keeps polling. A HAL with its
-window is `python -m pyhal --bench FILE --window`, or `python run_hal.py` from a checkout.
+window is `python -m pyhal --bench FILE --window`, or `python src/pyhal/run_hal.py [--bench FILE]`
+from a checkout.
 `--exit-with-hal` closes the window once the HAL it has seen is gone (`window.py`, *Exit with
 the HAL*). The window is always light, whatever the system's colour scheme.
 """

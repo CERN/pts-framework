@@ -116,6 +116,10 @@ _DROPPED_WHEN_GONE = (messages.Open, messages.Call, messages.Recover, messages.I
 #: The queued requests that still run once the exit is requested.
 _KEPT_ON_EXIT = (messages.CloseAll, messages.Shutdown)
 
+#: The requests logged at INFO when they run, with the client that asked: they end devices or
+#: the HAL. Every other request is DEBUG (a call is logged at INFO by Devices.call()).
+_ASKED_AT_INFO = (messages.Close, messages.CloseAll, messages.Shutdown)
+
 
 @dataclass(eq=False)
 class _Connection:
@@ -218,11 +222,17 @@ class HalServer:
             raise
         self._listener = listener
         self.port = listener.getsockname()[1]
-        log.debug(
-            "The HAL server is listening on 127.0.0.1:%d, bench '%s'.",
+        log.info(
+            "HAL server %s, pid %d, listening on 127.0.0.1:%d; log file '%s'.",
+            self._version,
+            os.getpid(),
             self.port,
-            self._bench_path,
+            self._log_path or "none",
         )
+        drivers = self._devices.drivers()
+        log.info("Bench '%s': %d device(s).", self._bench_path, len(drivers))
+        for name, driver in drivers.items():
+            log.info("Bench device '%s': driver %s.", name, driver)
         self._accept_thread = self._thread("HAL accept", self._accept_loop)
         request_thread = self._thread("HAL requests", self._request_thread_main)
         self._watchdog_thread = self._thread("HAL watchdog", self._watchdog_loop)
@@ -384,10 +394,17 @@ class HalServer:
 
     def _take(self, connection: _Connection, request: messages.ClientToHal) -> None:
         """One request read from the connection: any line resets the client's silence clock."""
+        newly_counted = False
         with self._lock:
             connection.last_heard = time.monotonic()
-            if not isinstance(request, messages.Status):
+            if not isinstance(request, messages.Status) and not connection.counted:
                 connection.counted = True
+                newly_counted = True
+                clients = self._clients_counted()
+        if newly_counted:
+            # Only now a client (module docstring): a connection that only asks `status` - the
+            # HAL monitor's poll - is never logged at INFO.
+            log.info("Client %d connected; %d client(s) connected.", connection.number, clients)
         match request:
             case messages.Beat():
                 pass
@@ -485,11 +502,18 @@ class HalServer:
                     kept.append(item)
             self._queue = kept
             self._clients_changed.notify_all()
-        log.debug(
-            "Client %d is gone: %s; %d queued request(s) of its dropped.",
+            clients = self._clients_counted()
+        level = logging.DEBUG
+        if connection.counted:
+            level = logging.INFO
+        log.log(
+            level,
+            "Client %d disconnected: %s; %d queued request(s) of its dropped; "
+            "%d client(s) connected.",
             connection.number,
             why,
             dropped,
+            clients,
         )
 
     def _drop(self, connection: _Connection, why: str) -> None:
@@ -578,8 +602,13 @@ class HalServer:
 
     def _run(self, item: _Item) -> None:
         operation = _operation_of(item.request)
-        log.debug("Client %d: running '%s'.", item.connection.number, operation)
+        if isinstance(item.request, _ASKED_AT_INFO):
+            log.info("Client %d asked for '%s'.", item.connection.number, operation)
+        else:
+            log.debug("Client %d: running '%s'.", item.connection.number, operation)
         answer = self._handle(item.request)
+        if isinstance(answer, messages.ClosedAll):
+            log.info("Close all: %s", _torn_down_text(answer.not_torn_down))
         open_names = self._devices.open_names()
         device_rows = self._devices.snapshot()
         with self._lock:
@@ -646,7 +675,7 @@ class HalServer:
             if self._exit_reason is None:
                 self._exit_reason = "the request thread ended"
             self._refusing = True
-            log.debug("The HAL server is exiting: %s.", self._exit_reason)
+            log.info("The HAL server is exiting: %s.", self._exit_reason)
             # Empty, unless the request thread died before it got to them, or one was
             # queued in the moment after its last look: the teardown answers what it covers.
             with self._lock:
@@ -660,7 +689,7 @@ class HalServer:
             with self._lock:
                 self._open_names = open_names
                 self._device_rows = device_rows
-            log.debug("The exit teardown is done; not torn down: %s.", not_torn_down)
+            log.info("The exit teardown is done: %s", _torn_down_text(not_torn_down))
             for item in kept:
                 self._answer_after_teardown(item, not_torn_down)
             self._close_connections()
@@ -740,6 +769,12 @@ def _hang_up(connection: _Connection) -> None:
     finally:
         if locked:
             connection.write_lock.release()
+
+
+def _torn_down_text(not_torn_down: list[str]) -> str:
+    if not_torn_down:
+        return "not torn down: " + ", ".join(not_torn_down) + "."
+    return "every device was torn down."
 
 
 def _operation_of(request: QueuedRequest) -> str:

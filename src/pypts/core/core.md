@@ -164,7 +164,7 @@ connect (`sequencer/sequencer.md`).
      scope=False, log_sink=_sink, log_level=log_level, show_window=show_window)`: a HAL found
      running is connected to; none → one is started, with `show_window` one that opens its
      monitor window itself (`python -m pyhal --window`; the HAL owns the window, and the
-     window never starts a HAL - `src/pyhal/pyhal.md`).
+     window never starts a HAL - `src/pyhal/src/pyhal/pyhal.md`).
   Every path settles the pending connect: the thread calls `note_unavailable()` with the
   reason whatever its connect raises, and a thread that cannot be started does the same, so
   `run_scope()` never waits out `CONNECT_WAIT_S` for nothing. A second `start()`, or one after

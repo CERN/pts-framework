@@ -32,7 +32,7 @@ process of `pyhal` that the engine connects to at startup, or starts.
 | `config_handler/` | the per-user `config.ini`, and `bench.ini` beside it — the bench's devices, one bare-named section each (`bench_config.py`) |
 | `logger/` | the Logger process: the single writer of the run log. Every process reaches it through one shared queue. |
 | `utilities/` | error handling, heartbeats, local storage, recent recipes |
-| `pyhal` (`src/pyhal/`, a package of its own) | the hardware layer: a standalone HAL server (`python -m pyhal`, TCP on localhost) that holds the devices by logical name, one driver process each, its client and its monitor window; an SSH driver ships. It never imports `pypts`. CORE hands it the path of `bench.ini` when it starts one; the Sequencer runs each run inside `pyhal.run_scope()` (`src/pyhal/pyhal.md`). |
+| `pyhal` (`src/pyhal/src/pyhal/`, a package of its own; launcher `src/pyhal/run_hal.py`) | the hardware layer: a standalone HAL server (`python -m pyhal`, TCP on localhost) that holds the devices by logical name, one driver process each, its client and its monitor window; an SSH driver ships. It never imports `pypts`. CORE hands it the path of `bench.ini` when it starts one; the Sequencer runs each run inside `pyhal.run_scope()` (`src/pyhal/pyhal.md`). |
 | `stream_handler/` | the stream container: test code registers named (x, y) streams and pushes samples; each is written to `<run folder>/streams/<name>.csv`, which the GUI draws as a live graph |
 | `helper_applications/` | the Recipe Creator (with the recipe verificator) and the Recipe Editor v2 — separate programs with their own entry points |
 

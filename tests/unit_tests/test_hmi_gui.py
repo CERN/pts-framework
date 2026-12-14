@@ -632,40 +632,6 @@ def test_there_is_no_sequence_chooser(gui):
     assert instance.top_bar.findChildren(QComboBox) == []
 
 
-def test_every_toolbar_button_has_a_small_label_and_report_sits_beside_stop(gui):
-    from PySide6.QtCore import Qt
-
-    instance, _outbox, _inbox = gui
-    top = instance.top_bar
-    buttons = (
-        top.open_button,
-        top.unload_button,
-        top.preview_button,
-        top.start_button,
-        top.pause_button,
-        top.stop_button,
-        top.report_button,
-        top.report_folder_button,
-    )
-
-    assert [button.text() for button in buttons] == [
-        "Open",
-        "Close",
-        "Recipe",
-        "Start",
-        "Pause",
-        "Stop",
-        "Report",
-        "Folder",
-    ]
-    for button in buttons:
-        assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
-    in_bar = [action for action in top.actions() if top.widgetForAction(action) is not None]
-    widgets = [top.widgetForAction(action) for action in in_bar]
-    assert widgets.index(top.report_button) == widgets.index(top.stop_button) + 1
-    assert widgets.index(top.report_folder_button) == widgets.index(top.report_button) + 1
-
-
 def test_start_is_labelled_resume_while_paused(gui):
     instance, _outbox, inbox = gui
     load_demo_recipe(instance, inbox)

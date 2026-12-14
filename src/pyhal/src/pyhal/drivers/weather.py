@@ -90,6 +90,9 @@ class OpenMeteoDriver(Other):
         except DriverError:
             self._connected = False
             raise
+        logger.info(
+            "Weather station %s (%s, %s) answers.", self._place, self._latitude, self._longitude
+        )
 
     def teardown(self) -> None:
         # Every request is a connection of its own; nothing stays open between calls.
@@ -105,6 +108,7 @@ class OpenMeteoDriver(Other):
         reading: dict[str, Any] = {"place": self._place, "time": current.get("time", "")}
         for api_name, our_name in CURRENT_FIELDS.items():
             reading[our_name] = _field(current, api_name)
+        logger.debug("Weather at %s: %s", self._place, reading)
         return reading
 
     def temperature(self) -> float:
