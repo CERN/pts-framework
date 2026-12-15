@@ -2,80 +2,58 @@
 #
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-# The Indexed showcase - run one authored step many times with different
+# The indexed-values showcase - run one authored step many times with different
 # parameters, and parameterize the *expected result* with them too.
 #
-# Indexed is the one steptype that never runs. It is expanded when the recipe
-# loads (recipe_parser._expand_indexed_steps) into one ordinary step per
-# parameter set, so everything downstream - the step table, the report, the
-# Sequencer - deals with plain steps and does not know the type exists. Ten
-# sets means ten rows in the table and ten rows in the CSV, decided at load
-# time: "run once per device the previous step found" is deliberately not
-# expressible, because nothing loops at run time.
+# There is no indexed steptype: any input value, an `equals` output and a
+# `range` bound can be written `{indexed: [...]}` on an ordinary step. The
+# recipe parser expands the step when the recipe loads
+# (recipe_parser._expand_indexed_steps) into one ordinary step per position,
+# so everything downstream - the step table, the report, the Sequencer - deals
+# with plain steps and does not know the feature exists. Ten positions means
+# ten rows in the table and ten rows in the CSV, decided at load time: "run
+# once per device the previous step found" is deliberately not expressible,
+# because nothing loops at run time.
 #
-# One steptype per demo folder under resources/recipes/ - the list is in
+# The demo folders under resources/recipes/ are listed in
 # pythonmodulestep_recipes/pythonmodulestep_demo.yml.
 name: Indexed demo
-description: Two authored steps, thirteen real ones - Indexed end to end.
+description: Two authored steps, thirteen real ones - indexed values end to end.
 version: 0.2
 ---
 sequence_name: Main
-description: The same call repeated over parameter sets, each with its own check.
+description: The same call repeated over lists of values, each with its own check.
 steps:
-  # An Indexed step requires `template` and `parameter_sets`, and owns no
-  # mappings of its own: what every generated step shares goes on the
-  # `template`, what differs goes in a set. Sets are merged over the template
-  # key by key.
+  # Run i takes the i-th value of every list on the step, so the lists must
+  # all have one length - a shorter list is refused when the recipe loads,
+  # never silently truncated. Each generated row is named after its values:
+  # "Add numbers [a=1, b=1]".
   #
-  # A set is a test case and reads like a table row: `inputs` are direct
-  # values, `expect` are `equals` checks. Row-wise on purpose - the old
-  # column-wise `indexed: true` lists iterated to the length of the shortest
-  # one and silently truncated the rest.
-  - steptype: Indexed
+  # The output `sum` is an `equals` check whose expected value is indexed as
+  # well, so every addition is checked against its own sum.
+  - steptype: PythonModule
     step_name: Add numbers
     description: Ten additions, each checked against its own expected sum.
-    template:
-      steptype: PythonModule
-      module: ../common/example_tests.py
-      method_name: add
-    parameter_sets:
-      - inputs: {a: 1, b: 1}
-        expect: {sum: 2}
-      - inputs: {a: 2, b: 3}
-        expect: {sum: 5}
-      - inputs: {a: 10, b: 5}
-        expect: {sum: 15}
-      - inputs: {a: 0, b: 0}
-        expect: {sum: 0}
-      - inputs: {a: -4, b: 4}
-        expect: {sum: 0}
-      - inputs: {a: 100, b: 250}
-        expect: {sum: 350}
-      - inputs: {a: 7, b: 8}
-        expect: {sum: 15}
-      - inputs: {a: -6, b: -9}
-        expect: {sum: -15}
-      - inputs: {a: 1.5, b: 2.5}
-        expect: {sum: 4.0}
-      # The odd one out: 6 + 7 is 13, not 12, so this row shows a FAIL among
-      # nine passes - the point of parameterizing the expectation as well.
-      - inputs: {a: 6, b: 7}
-        expect: {sum: 12}
+    module: ../common/example_tests.py
+    method_name: add
+    inputs:
+      a: {indexed: [1, 2, 10, 0, -4, 100, 7, -6, 1.5, 6]}
+      b: {indexed: [1, 3, 5, 0, 4, 250, 8, -9, 2.5, 7]}
+    outputs:
+      # The odd one out is the last position: 6 + 7 is 13, not 12, so this row
+      # shows a FAIL among nine passes - the point of parameterizing the
+      # expectation as well.
+      sum: {type: equals, indexed: [2, 5, 15, 0, 0, 350, 15, -15, 4.0, 12]}
 
-  # Anything a set cannot say in its terse `expect` - `passfail`, `range`,
-  # `global` - goes on the template instead, where every generated
-  # step inherits it. Here all three rows share one passfail check and differ
-  # only in their input, so the last of them is the FAIL.
-  - steptype: Indexed
+  # A check that is the same on every row stays an ordinary value: here the
+  # passfail output is shared and only the input differs, so the last of the
+  # three rows is the FAIL.
+  - steptype: PythonModule
     step_name: Even check
     description: The same passfail check over three numbers.
-    template:
-      steptype: PythonModule
-      module: ../common/example_tests.py
-      method_name: is_even
-      outputs:
-        even: {type: passfail}
-    parameter_sets:
-      - inputs: {number: 2}
-      - inputs: {number: 4}
-      - inputs: {number: 7}
+    module: ../common/example_tests.py
+    method_name: is_even
+    inputs:
+      number: {indexed: [2, 4, 7]}
+    outputs:
+      even: {type: passfail}

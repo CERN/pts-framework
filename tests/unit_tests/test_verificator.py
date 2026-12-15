@@ -17,8 +17,6 @@ from pypts.helper_applications.recipe_creator import verify_and_parse, verify_st
 from pypts.recipe.recipe import Recipe, RecipeError
 from pypts.recipe.recipe_schema import (
     REMOVED_SEQUENCE_KEYS,
-    IndexedStepSchema,
-    PythonModuleStepSchema,
     RangeOutput,
     WaitStepSchema,
 )
@@ -82,11 +80,16 @@ def with_outputs(extra: str) -> str:
 # -- the verdict is the framework's ------------------------------------------------
 
 
+#: The folders of recipes in an older engine's format, kept for reference; they
+#: do not load. Any other shipped recipe that does not load is a bug and fails.
+OLD_FORMAT_FOLDERS = {"Old_recipes", "Old_architecture_recipes"}
+
+
 @pytest.mark.parametrize("path", SHIPPED_RECIPES, ids=lambda path: path.name)
 def test_a_recipe_the_framework_loads_verifies_without_errors(path):
     text = path.read_text(encoding="utf-8")
-    if framework_refusal(text):
-        pytest.skip("a deliberately broken fixture")
+    if path.parent.name in OLD_FORMAT_FOLDERS and framework_refusal(text):
+        pytest.skip("an older engine's format, which does not load")
     assert errors(text) == []
 
 
@@ -160,27 +163,6 @@ def test_a_wrong_key_points_at_itself():
     assert issue.message == "skipp: Extra inputs are not permitted"
 
 
-def test_a_template_field_points_into_the_template():
-    text = """\
-name: Demo
-version: '0.2'
----
-sequence_name: Main
-steps:
-  - steptype: Indexed
-    step_name: Add
-    template:
-      steptype: PythonModule
-      module: m.py
-      method_name: [add]
-    parameter_sets:
-      - inputs: {a: 1}
-"""
-    (issue,) = errors(text)
-    assert issue.line == 11
-    assert issue.message == "template -> method_name: Input should be a valid string"
-
-
 def test_a_build_time_refusal_is_an_error_with_the_framework_s_words():
     text = REFUSED["select is neither file nor folder"]
     (issue,) = errors(text)
@@ -231,7 +213,7 @@ def test_a_missing_output_key_hint_uses_the_author_s_entry_name():
 
 def test_a_numeric_output_name_is_the_name_in_the_example():
     (issue,) = errors(with_outputs("    outputs:\n      1: {type: equals}\n"))
-    assert "1: {type: equals, value: 5}" in issue.hint
+    assert "1: {type: equals, value: 5" in issue.hint
 
 
 def test_an_unknown_output_type_hint_lists_the_types_with_their_meaning():
@@ -247,48 +229,24 @@ def test_a_refused_wait_key_gets_the_valid_keys_hint():
     assert issue.hint.startswith("Valid keys for a wait step:")
 
 
-INDEXED = """\
-name: Demo
-version: '0.2'
----
-sequence_name: Main
-steps:
-  - steptype: Indexed
+def test_the_old_indexed_steptype_is_answered_with_the_new_form():
+    (issue,) = errors(VALID.replace("steptype: Wait", "steptype: Indexed"))
+    assert "{indexed: [...]}" in issue.hint
+
+
+def test_unequal_indexed_lists_are_an_issue_on_their_step():
+    text = VALID + """
+  - steptype: PythonModule
     step_name: Add
-    template:
-      steptype: PythonModule
-      module: m.py
-      method_name: add
-    parameter_sets:
-      - inputs: {a: 1}
+    module: m.py
+    method_name: add
+    inputs:
+      a: {indexed: [1, 2]}
+      b: {indexed: [1]}
 """
-
-
-def test_a_parameter_set_problem_gets_the_parameter_set_hint():
-    """'Extra inputs are not permitted' names inputs, but it is not about them."""
-    (issue,) = errors(INDEXED.replace("- inputs: {a: 1}", "- foo: 1"))
-    assert IndexedStepSchema.model_fields["parameter_sets"].description in issue.hint
-
-
-def test_a_missing_template_gets_the_template_hint():
-    text = INDEXED.replace(
-        "    template:\n      steptype: PythonModule\n      module: m.py\n      method_name: add\n",
-        "",
-    )
     (issue,) = errors(text)
-    assert IndexedStepSchema.model_fields["template"].description in issue.hint
-    # A nested example reads as YAML, not as a Python dict.
-    assert "  steptype: PythonModule" in issue.hint
-
-
-def test_a_template_with_an_unknown_steptype_gets_the_steptype_hint():
-    (issue,) = errors(INDEXED.replace("steptype: PythonModule", "steptype: Nope"))
-    assert "Available step types" in issue.hint
-
-
-def test_a_missing_template_field_gets_the_template_steptype_s_hint():
-    (issue,) = errors(INDEXED.replace("      method_name: add\n", ""))
-    assert PythonModuleStepSchema.model_fields["method_name"].description in issue.hint
+    assert issue.field == "sequence 'Main', steps[2] 'Add'"
+    assert "same length" in issue.message
 
 
 def test_report_metadata_naming_a_number_is_not_told_to_quote_text():
@@ -311,7 +269,9 @@ def test_a_main_sequence_naming_nothing_points_at_main_sequence():
 
 def test_a_numeric_output_name_is_a_name_not_a_position():
     (issue,) = errors(with_outputs("    outputs:\n      1: {type: equals}\n"))
-    assert issue.message == "outputs -> 1 -> value: Field required"
+    assert issue.message == (
+        "outputs -> 1: an equals entry needs 'value' (or 'indexed' on an indexed step)"
+    )
     assert issue.line == 10
 
 

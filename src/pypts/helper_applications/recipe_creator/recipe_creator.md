@@ -217,7 +217,7 @@ Read from the schema, by helper:
   type (`OUTPUT_SCHEMAS`) with its tag field's description, for an unknown or
   missing type.
 - `_valid_keys_hint(steptype)` — the keys a step model takes; also the hint for a
-  key an Indexed, Sequence or Wait step refuses, whose reason is already the message.
+  key a Sequence or Wait step refuses, whose reason is already the message.
 - `_document_keys_hint(model)` — the keys the header or a sequence takes, the
   hint for an unknown key there (a removed sequence key's reason is already the
   message: `validate_document()` words it from `REMOVED_SEQUENCE_KEYS`).
@@ -282,7 +282,7 @@ in-repo caller.
 
 **Errors — whatever the framework refuses:** everything `HeaderSchema` and
 `SequenceSchema` check (`recipe/recipe.md`, Format rules: required fields, value
-types, unknown keys anywhere, the input/output vocabulary, Sequence and Indexed step
+types, unknown keys anywhere, the input/output vocabulary, Sequence step
 shapes), then everything the framework's load refuses. Plus duplicate sequence
 names and a `main_sequence` that names nothing, named with a hint.
 
@@ -293,7 +293,7 @@ not a warning: the framework refuses it.
 ## Known limitations
 
 - A load refusal (pass 6) has no line: the framework's `RecipeError` names the
-  sequence and step in its text, counted after Indexed expansion.
+  sequence and step in its text, counted after indexed expansion.
 - Load refusals are found one at a time, and only once every validation error
   is fixed — the framework's load stops at its first problem.
 - Global variable forward-reference checking (warning when a `{type: global}`

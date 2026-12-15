@@ -33,14 +33,11 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
-    QTableWidget,
-    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -50,7 +47,6 @@ from pypts.helper_applications.recipe_creator.rc_model import DELETE, RecipeMode
 from pypts.helper_applications.recipe_editor.row_map import StepRef
 from pypts.recipe.recipe_parser import steptype_key
 from pypts.recipe.recipe_schema import (
-    INPUT_TYPES,
     OUTPUT_SCHEMAS,
     STEP_SCHEMAS,
     STEP_TYPE_NAMES,
@@ -58,6 +54,7 @@ from pypts.recipe.recipe_schema import (
     SequenceSchema,
     output_types_for,
 )
+from pypts.step.indexed_step import INDEXED_KEY, indexed_list
 
 # -- what widget a field gets ------------------------------------------------------
 
@@ -67,8 +64,6 @@ TEXT = "text"
 VALUE = "value"
 INPUTS = "inputs"
 OUTPUTS = "outputs"
-TEMPLATE = "template"
-PARAMETER_SETS = "parameter_sets"
 MAPPING = "mapping"
 NAME_LIST = "name_list"
 SEQUENCE_CHOICE = "sequence_choice"
@@ -77,9 +72,19 @@ YAML_BOX = "yaml"
 #: The optional fields every step shares, shown under "More".
 MORE_FIELDS = ("description", "image_path", "graph", "id", "skip", "continue_on_error")
 
-#: An input entry's two kinds, as the inputs editor names them.
+#: An input entry's four kinds, as the inputs editor names them.
 _LITERAL_KIND = "value"
-_GLOBAL_KIND = next(iter(INPUT_TYPES))  # "global"
+_GLOBAL_KIND = "global"
+_LOCAL_KIND = "local"
+_INDEXED_KIND = INDEXED_KEY  # "indexed"
+_INPUT_KINDS = (_LITERAL_KIND, _GLOBAL_KIND, _LOCAL_KIND, _INDEXED_KIND)
+
+_INPUT_PLACEHOLDERS = {
+    _LITERAL_KIND: "value",
+    _GLOBAL_KIND: "global_name",
+    _LOCAL_KIND: "local_name",
+    _INDEXED_KIND: "[1, 2, 3]",
+}
 
 _MISSING = object()
 
@@ -108,10 +113,6 @@ def field_kind(model: type[BaseModel], name: str, info: FieldInfo) -> str:
         return INPUTS
     if name == "outputs":
         return OUTPUTS
-    if name == "template":
-        return TEMPLATE
-    if name == "parameter_sets":
-        return PARAMETER_SETS
     if model is HeaderSchema and name == "main_sequence":
         return SEQUENCE_CHOICE
     origin = typing.get_origin(annotation)
@@ -123,7 +124,18 @@ def field_kind(model: type[BaseModel], name: str, info: FieldInfo) -> str:
         return TEXT
     if annotation is Any:
         return VALUE
+    if _is_optional_list(annotation):
+        # An equals output's `indexed`: a list, read as YAML like a value ([1, 2, 4]).
+        return VALUE
     return YAML_BOX
+
+
+def _is_optional_list(annotation: Any) -> bool:
+    """list[...] | None."""
+    if isinstance(annotation, types.UnionType) or typing.get_origin(annotation) is typing.Union:
+        others = [arg for arg in typing.get_args(annotation) if arg is not type(None)]
+        return len(others) == 1 and typing.get_origin(others[0]) is list
+    return False
 
 
 def _is_text(annotation: Any) -> bool:
@@ -189,6 +201,59 @@ def read_value(text: str) -> Any:
         return yaml.safe_load(text)
     except yaml.YAMLError:
         return text
+
+
+def _lowercased_entry(entry: dict[Any, Any]) -> dict[str, Any]:
+    """
+    An inputs entry as the parser reads it: keys and `type` lowercase.
+
+    `{Indexed: [...]}` and `{type: Local, ...}` are valid - the parser
+    lowercases them - so the editor must recognise them too. Only read here;
+    an entry nobody edits is never rewritten by this.
+    """
+    lowered = {str(key).lower(): value for key, value in entry.items()}
+    entry_type = lowered.get("type")
+    if isinstance(entry_type, str):
+        lowered["type"] = entry_type.lower()
+    return lowered
+
+
+def input_kind(entry: Any) -> str:
+    """Which of the four forms an inputs entry is written in."""
+    if not isinstance(entry, dict):
+        return _LITERAL_KIND
+    lowered = _lowercased_entry(entry)
+    if indexed_list(lowered) is not None:
+        return _INDEXED_KIND
+    if lowered.get("type") == _LOCAL_KIND:
+        return _LOCAL_KIND
+    return _GLOBAL_KIND
+
+
+def input_text(entry: Any) -> str:
+    """What the value box shows for an entry: the value, the name it reads, or the list."""
+    kind = input_kind(entry)
+    if kind == _LITERAL_KIND:
+        return value_text(entry)
+    lowered = _lowercased_entry(entry)
+    if kind == _GLOBAL_KIND:
+        return value_text(lowered.get("global_name"))
+    if kind == _LOCAL_KIND:
+        return value_text(lowered.get("local_name"))
+    return value_text(lowered[INDEXED_KEY])
+
+
+def input_entry(kind: str, text: str) -> Any:
+    """The entry the inputs editor writes for a kind and the text in its value box."""
+    if kind == _GLOBAL_KIND:
+        return {"type": _GLOBAL_KIND, "global_name": text.strip()}
+    if kind == _LOCAL_KIND:
+        return {"type": _LOCAL_KIND, "local_name": text.strip()}
+    if kind == _INDEXED_KIND:
+        return {INDEXED_KEY: read_value(text)}
+    if text:
+        return read_value(text)
+    return ""
 
 
 # -- the form ------------------------------------------------------------------------
@@ -473,10 +538,6 @@ class SchemaForm(QScrollArea):
                 column.addWidget(self._inputs_group(document, path, info))
             elif kind == OUTPUTS:
                 column.addWidget(self._outputs_group(document, path, info, steptype))
-            elif kind == TEMPLATE:
-                column.addWidget(self._template_group(document, path))
-            elif kind == PARAMETER_SETS:
-                column.addWidget(self._parameter_sets_group(document, prefix, info))
 
     def _add_model_fields(
         self,
@@ -494,7 +555,7 @@ class SchemaForm(QScrollArea):
                 continue
             info = model.model_fields[name]
             kind = field_kind(model, name, info)
-            if kind in (SKIP, INPUTS, OUTPUTS, TEMPLATE, PARAMETER_SETS):
+            if kind in (SKIP, INPUTS, OUTPUTS):
                 continue
             field = self._simple_field(kind, document, (*prefix, name), info)
             self._add_row(form, name, info, field)
@@ -720,10 +781,7 @@ class SchemaForm(QScrollArea):
                 name = name_edit.text().strip()
                 if not name:
                     continue
-                if kind_combo.currentText() == _GLOBAL_KIND:
-                    result[name] = {"type": _GLOBAL_KIND, "global_name": value_edit.text().strip()}
-                else:
-                    result[name] = read_value(value_edit.text()) if value_edit.text() else ""
+                result[name] = input_entry(kind_combo.currentText(), value_edit.text())
             self._write(document, path, result)
 
         for key, entry in mapping.items():
@@ -731,15 +789,12 @@ class SchemaForm(QScrollArea):
             name_edit = QLineEdit(str(key))
             name_edit.setPlaceholderText("argument")
             kind_combo = QComboBox()
-            kind_combo.addItems([_LITERAL_KIND, _GLOBAL_KIND])
+            kind_combo.addItems(list(_INPUT_KINDS))
+            kind = input_kind(entry)
+            kind_combo.setCurrentText(kind)
             value_edit = QLineEdit()
-            if isinstance(entry, dict):
-                kind_combo.setCurrentText(_GLOBAL_KIND)
-                value_edit.setText(value_text(entry.get("global_name")))
-                value_edit.setPlaceholderText("global_name")
-            else:
-                value_edit.setText(value_text(entry))
-                value_edit.setPlaceholderText("value")
+            value_edit.setText(input_text(entry))
+            value_edit.setPlaceholderText(_INPUT_PLACEHOLDERS[kind])
             remove = _small_button("✕", f"Remove {key}")
             name_edit.editingFinished.connect(commit)
             value_edit.editingFinished.connect(commit)
@@ -768,10 +823,7 @@ class SchemaForm(QScrollArea):
                 rows, entries.items(), strict=False
             ):
                 _set_if_changed(name_edit, str(key))
-                if isinstance(entry, dict):
-                    _set_if_changed(value_edit, value_text(entry.get("global_name")))
-                else:
-                    _set_if_changed(value_edit, value_text(entry))
+                _set_if_changed(value_edit, input_text(entry))
 
         field = _Field(document, path, group, show_inputs)
         layout.addWidget(field.problem_label)
@@ -890,140 +942,6 @@ class SchemaForm(QScrollArea):
         self._fields.append(field)
         return group
 
-    # -- Indexed -----------------------------------------------------------------------
-
-    def _template_group(self, document: int, path: tuple[int | str, ...]) -> QGroupBox:
-        template = self._value(document, path)
-        steptype = ""
-        if isinstance(template, dict):
-            steptype = steptype_key(template.get("steptype"))
-        model = STEP_SCHEMAS.get(steptype)
-        group = QGroupBox("Template")
-        layout = QVBoxLayout(group)
-        if model is None or model is STEP_SCHEMAS.get("indexed"):
-            field = self._yaml_field(document, path, True)
-            layout.addWidget(field.editor)
-            layout.addWidget(field.problem_label)
-            self._fields.append(field)
-            return group
-        self._build_step_fields(layout, model, document, path)
-        return group
-
-    def _parameter_sets_group(
-        self, document: int, step_path: tuple[int | str, ...], info: FieldInfo
-    ) -> QGroupBox:
-        path = (*step_path, "parameter_sets")
-        value = self._value(document, path)
-        sets = list(value) if isinstance(value, list) else []
-        template = self._value(document, (*step_path, "template"))
-
-        # Columns: the template's inputs, then its outputs, then any extra key a set uses.
-        input_names: list[str] = []
-        expect_names: list[str] = []
-        if isinstance(template, dict):
-            for name in template.get("inputs") or {}:
-                input_names.append(str(name))
-            for name in template.get("outputs") or {}:
-                expect_names.append(str(name))
-        for one_set in sets:
-            if not isinstance(one_set, dict):
-                continue
-            for name in one_set.get("inputs") or {}:
-                if str(name) not in input_names:
-                    input_names.append(str(name))
-            for name in one_set.get("expect") or {}:
-                if str(name) not in expect_names:
-                    expect_names.append(str(name))
-
-        group = QGroupBox(f"Parameter sets ({len(sets)})")
-        group.setToolTip(info.description or "")
-        layout = QVBoxLayout(group)
-        table = QTableWidget(len(sets), len(input_names) + len(expect_names))
-        headers = [f"in: {name}" for name in input_names]
-        headers += [f"expect: {name}" for name in expect_names]
-        table.setHorizontalHeaderLabels(headers)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        for row, one_set in enumerate(sets):
-            inputs = one_set.get("inputs") or {} if isinstance(one_set, dict) else {}
-            expect = one_set.get("expect") or {} if isinstance(one_set, dict) else {}
-            for column, name in enumerate(input_names):
-                table.setItem(row, column, QTableWidgetItem(value_text(inputs.get(name, _MISSING))))
-            for offset, name in enumerate(expect_names):
-                column = len(input_names) + offset
-                table.setItem(row, column, QTableWidgetItem(value_text(expect.get(name, _MISSING))))
-        table.setMinimumHeight(min(60 + 30 * len(sets), 260))
-
-        def commit(_item: QTableWidgetItem) -> None:
-            result = []
-            for row in range(table.rowCount()):
-                one: dict = {}
-                inputs: dict = {}
-                expect: dict = {}
-                for column, name in enumerate(input_names):
-                    item = table.item(row, column)
-                    if item is not None and item.text().strip():
-                        inputs[name] = read_value(item.text())
-                for offset, name in enumerate(expect_names):
-                    item = table.item(row, len(input_names) + offset)
-                    if item is not None and item.text().strip():
-                        expect[name] = read_value(item.text())
-                if inputs:
-                    one["inputs"] = inputs
-                if expect:
-                    one["expect"] = expect
-                result.append(one)
-            self._write(document, path, result)
-
-        table.itemChanged.connect(commit)
-
-        buttons = QHBoxLayout()
-        def sets_now() -> list:
-            value = self._value(document, path)
-            if isinstance(value, list):
-                return list(value)
-            return []
-
-        def remove_selected() -> None:
-            chosen = table.currentRow()
-            if chosen < 0:
-                return
-            self._write(
-                document, path, [one for index, one in enumerate(sets_now()) if index != chosen]
-            )
-
-        add = QPushButton("+ Add set")
-        add.clicked.connect(
-            lambda _checked=False: self._write(document, path, [*sets_now(), {"inputs": {}}])
-        )
-        remove = QPushButton("Remove selected set")
-        remove.clicked.connect(lambda _checked=False: remove_selected())
-        buttons.addWidget(add)
-        buttons.addWidget(remove)
-        buttons.addStretch()
-        layout.addWidget(table)
-        layout.addLayout(buttons)
-        def show_sets(value: Any) -> None:
-            shown = value if isinstance(value, list) else []
-            table.blockSignals(True)
-            for row, one_set in enumerate(shown[: table.rowCount()]):
-                inputs = one_set.get("inputs") or {} if isinstance(one_set, dict) else {}
-                expect = one_set.get("expect") or {} if isinstance(one_set, dict) else {}
-                cells = [inputs.get(name, _MISSING) for name in input_names]
-                cells += [expect.get(name, _MISSING) for name in expect_names]
-                for column, cell in enumerate(cells):
-                    item = table.item(row, column)
-                    text = value_text(cell)
-                    if item is None:
-                        table.setItem(row, column, QTableWidgetItem(text))
-                    elif item.text() != text:
-                        item.setText(text)
-            table.blockSignals(False)
-
-        field = _Field(document, path, table, show_sets)
-        layout.addWidget(field.problem_label)
-        self._fields.append(field)
-        return group
-
     def _add_entry(self, document: int, path: tuple[int | str, ...], stem: str, entry: Any) -> None:
         """A new inputs/outputs entry, named stem_1, stem_2, ... - the mapping made if absent."""
         mapping = self._mapping_now(document, path)
@@ -1090,13 +1008,13 @@ def _keys_shape(value: Any) -> Any:
 
 
 def _step_shape(step: Any) -> Any:
-    """What the form's layout depends on: the type, the entries, the template, the sets."""
+    """What the form's layout depends on: the type and the entries."""
     if not isinstance(step, dict):
         return ("not a mapping",)
     inputs = step.get("inputs")
     input_shape = None
     if isinstance(inputs, dict):
-        input_shape = tuple((str(key), isinstance(entry, dict)) for key, entry in inputs.items())
+        input_shape = tuple((str(key), input_kind(entry)) for key, entry in inputs.items())
     outputs = step.get("outputs")
     output_shape = None
     if isinstance(outputs, dict):
@@ -1104,24 +1022,4 @@ def _step_shape(step: Any) -> Any:
             (str(key), str(entry.get("type", "")).lower() if isinstance(entry, dict) else "?")
             for key, entry in outputs.items()
         )
-    sets = step.get("parameter_sets")
-    set_shape = None
-    if isinstance(sets, list):
-        keys = []
-        for one_set in sets:
-            if isinstance(one_set, dict):
-                keys.append(
-                    (_keys_shape(one_set.get("inputs")), _keys_shape(one_set.get("expect")))
-                )
-            else:
-                keys.append(None)
-        set_shape = tuple(keys)
-    template = step.get("template")
-    template_shape = _step_shape(template) if isinstance(template, dict) else None
-    return (
-        steptype_key(step.get("steptype")),
-        input_shape,
-        output_shape,
-        set_shape,
-        template_shape,
-    )
+    return (steptype_key(step.get("steptype")), input_shape, output_shape)

@@ -14,9 +14,9 @@ The panel shows the sequence document the step belongs to - the file's own text,
 comments and formatting included - and highlights the step's lines. A row inside
 a called sequence gets *that* sequence's document, not the caller's. The row of a
 Sequence step itself gets the document of the sequence it *calls*, with nothing
-highlighted: clicking a call shows what the call runs. The rows an `Indexed`
+highlighted: clicking a call shows what the call runs. The rows an indexed
 step expands into exist in no file, so each of them highlights the authored
-`Indexed` block they came from.
+block they came from.
 
 **And the code behind it.** A PythonModule row also carries `python_file`: the
 source file its `module:` names, found the way a run would find it
@@ -29,14 +29,14 @@ Every other row - another step type, a Sequence step's row - has none.
 step *as authored* that produced the row - its sequence, its list (`steps` or
 `teardown_steps`), its position there, and its lines in the whole text. The
 Recipe Editor v2 uses it to go from a table row to the step to edit. The rows of
-an Indexed step all have the Indexed step as their origin, a Sequence step's
+an indexed step all have that step as their origin, a Sequence step's
 row has the Sequence step (in the caller), and a row inside a called sequence
 has that sequence's step. `step_sources_from_text(text, base_dir)` gives the
 same answer as `step_sources_by_sequence(path)` for text not (yet) on disk.
 
 **The ordering contract.** Rows are produced in the order `Sequence.to_summary()`
-emits them - steps, then teardown_steps, an Indexed step counted once per
-parameter set, and every Sequence step followed by the rows of the sequence it
+emits them - steps, then teardown_steps, an indexed step counted once per
+position, and every Sequence step followed by the rows of the sequence it
 calls - because that is the order of the rows in the step table. Tests in
 tests/unit_tests/test_recipe.py pin the two together.
 """
@@ -255,47 +255,51 @@ def _rows(
                 first_line=document.first_file_line + first,
                 last_line=document.first_file_line + last,
             )
+            generated_steps = [step_data]
             if indexed_step.is_indexed_step(step_data):
-                # Every generated row points at the Indexed block it came from,
-                # and at the code its own generated step runs.
-                for generated in indexed_step.expand_indexed_step(step_data):
-                    rows.append(
-                        StepSource(
-                            text=document.text,
-                            first_line=first,
-                            last_line=last,
-                            python_file=_python_file(generated, base_dir),
-                            origin=origin,
-                        )
-                    )
-                continue
-            if not sequence_step.is_sequence_step(step_data):
-                rows.append(
-                    StepSource(
-                        text=document.text,
-                        first_line=first,
-                        last_line=last,
-                        python_file=_python_file(step_data, base_dir),
-                        origin=origin,
+                # Every generated row points at the authored block it came from.
+                generated_steps = indexed_step.expand_indexed_step(step_data)
+            for generated in generated_steps:
+                rows.extend(
+                    _rows_of_one(
+                        generated, document, documents, chain, base_dir, first, last, origin
                     )
                 )
-                continue
-            source = StepSource(
-                text=document.text, first_line=first, last_line=last, origin=origin
+    return rows
+
+
+def _rows_of_one(
+    step_data: dict[str, Any],
+    document: _Document,
+    documents: dict[str, _Document],
+    chain: tuple[str, ...],
+    base_dir: str,
+    first: int,
+    last: int,
+    origin: StepOrigin,
+) -> list[StepSource]:
+    """The rows of one (generated) step: its own, and for a call those of what it calls."""
+    if not sequence_step.is_sequence_step(step_data):
+        return [
+            StepSource(
+                text=document.text,
+                first_line=first,
+                last_line=last,
+                python_file=_python_file(step_data, base_dir),
+                origin=origin,
             )
-            called = documents.get(str(step_data.get("sequence_name")).lower())
-            # The parser has refused an unknown name or a cycle already; here
-            # they fall back to the call itself and add no rows.
-            if called is None or str(called.data["sequence_name"]).lower() in chain:
-                rows.append(source)
-                continue
-            # The call's row shows what the call runs: the called sequence, whole.
-            rows.append(
-                StepSource(
-                    text=called.text, first_line=NO_LINE, last_line=NO_LINE, origin=origin
-                )
-            )
-            rows.extend(_rows(called, documents, chain, base_dir))
+        ]
+    source = StepSource(text=document.text, first_line=first, last_line=last, origin=origin)
+    called = documents.get(str(step_data.get("sequence_name")).lower())
+    # The parser has refused an unknown name or a cycle already; here
+    # they fall back to the call itself and add no rows.
+    if called is None or str(called.data["sequence_name"]).lower() in chain:
+        return [source]
+    # The call's row shows what the call runs: the called sequence, whole.
+    rows = [
+        StepSource(text=called.text, first_line=NO_LINE, last_line=NO_LINE, origin=origin)
+    ]
+    rows.extend(_rows(called, documents, chain, base_dir))
     return rows
 
 

@@ -34,9 +34,9 @@ Who owns what in this package:
                            replacement for the old eval() factory
     sequence_step.py       SequenceStep: call another sequence of the recipe
                            as a group - its own row, verdict and teardown
-    indexed_step.py        `steptype: Indexed`: one authored step and N
-                           parameter sets expanded, at load time, into N
-                           ordinary steps. Never reaches the registry
+    indexed_step.py        indexed values ({indexed: [...]} in inputs and
+                           outputs): one authored step expanded, at load
+                           time, into one ordinary step per position
     runtime.py             the execution context: the run's globals, the
                            five seams the Sequencer fills in (emit,
                            should_stop, ask, hold_if_paused,
@@ -77,8 +77,9 @@ what each port still needs is the catalogue in step.md beside this file - read
 it before starting one. In short: PythonModule, Wait, the three
 interactive types (UserInteraction, UserWrite, UserLoading) and Sequence are
 ported; PythonModuleStep's read_attribute/write_attribute and
-UserRunMethodStep are dropped; IndexedStep came back as `Indexed`, expanded at load
-time rather than looped at run time; and the SSH pair leaves the step layer to
+UserRunMethodStep are dropped; IndexedStep came back as indexed values on any
+step (`{indexed: [...]}`), expanded at load time rather than looped at run time;
+and the SSH pair leaves the step layer to
 become part of the framework. continue_on_error (F8: three disagreeing
 sources of truth in the old engine) is a field of each step and nowhere else,
 default True. Every old type's YAML is documented in

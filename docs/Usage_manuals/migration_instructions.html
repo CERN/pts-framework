@@ -145,10 +145,41 @@ python -m pypts --mode cli</code></pre>
 <p>Or keep a short <code><strong>main</strong>.py</code> that uses <code>pypts.api</code> - <code>open_gui("recipe.yml")</code> opens the window with your recipe loaded (<code>start=True</code> also starts it), and <code>Pts</code> runs it with no window. See <code>src/pypts/api/showcase.py</code> (run it with <code>python -m pypts.api.showcase headless</code>).</p>
 <h2 id="step-type-names">Step-type names</h2>
 <p>The <code>steptype</code> field values changed — the <code>Step</code> suffix was dropped:</p>
-<table><thead><tr><th>Old</th><th>New</th></tr></thead><tbody><tr><td><code>PythonModuleStep</code></td><td><code>PythonModule</code></td></tr><tr><td><code>UserInteractionStep</code></td><td><code>UserInteraction</code></td></tr><tr><td><code>WaitStep</code></td><td><code>Wait</code></td></tr><tr><td><code>UserWriteStep</code></td><td><code>UserWrite</code></td></tr><tr><td><code>UserLoadingStep</code></td><td><code>UserLoading</code></td></tr><tr><td><code>IndexedStep</code></td><td><code>Indexed</code>, with a <code>template:</code> step and <code>parameter_sets:</code> — expanded into ordinary steps at load time</td></tr><tr><td><code>SequenceStep</code></td><td><code>Sequence</code>, with <code>sequence_name:</code> naming the called sequence — the old spelling <code>sequencestep</code> is refused; the Recipe Creator's verificator names <code>Sequence</code> as its replacement</td></tr></tbody></table>
+<table><thead><tr><th>Old</th><th>New</th></tr></thead><tbody><tr><td><code>PythonModuleStep</code></td><td><code>PythonModule</code></td></tr><tr><td><code>UserInteractionStep</code></td><td><code>UserInteraction</code></td></tr><tr><td><code>WaitStep</code></td><td><code>Wait</code></td></tr><tr><td><code>UserWriteStep</code></td><td><code>UserWrite</code></td></tr><tr><td><code>UserLoadingStep</code></td><td><code>UserLoading</code></td></tr><tr><td><code>IndexedStep</code></td><td>No step type: write the step itself and make its values lists, <code>{indexed: [...]}</code> — expanded into ordinary steps at load time (below)</td></tr><tr><td><code>SequenceStep</code></td><td><code>Sequence</code>, with <code>sequence_name:</code> naming the called sequence — the old spelling <code>sequencestep</code> is refused; the Recipe Creator's verificator names <code>Sequence</code> as its replacement</td></tr></tbody></table>
 <p>Rename every <code>steptype:</code> value in your recipe YAML accordingly.</p>
 <h2 id="step-types-that-no-longer-exist">Step types that no longer exist</h2>
 <table><thead><tr><th>Old steptype</th><th>What to do</th></tr></thead><tbody><tr><td><code>UserRunMethodStep</code></td><td>Deprecated. Replace with a <code>UserInteraction</code> step (for the prompt) followed by a <code>PythonModule</code> step (for the method call).</td></tr></tbody></table>
+<h2 id="indexed-inputs">Indexed inputs — <code>indexed: true</code></h2>
+<p>An old input written <code>{type: direct, value: [1, 2, 4], indexed: true}</code> becomes <code>{indexed: [1, 2, 4]}</code>; an expected value that changed with it becomes <code>{type: equals, indexed: [...]}</code>, and a range bound <code>min: {indexed: [...]}</code>. The step runs once per position, each run its own row:</p>
+<pre><code class="language-yaml"># old
+input_mapping:
+  slot: {type: direct, value: [1, 2, 4], indexed: true}
+# new
+inputs:
+  slot: {indexed: [1, 2, 4]}</code></pre>
+<p>Two differences to check: every list on one step must have the same length (the old engine stopped at the shortest list and dropped the rest; now the recipe is refused at load), and an indexed step may not carry an <code>id</code>. The <code>direct</code> type is gone everywhere: a literal input is written as itself (<code>slot: 2</code>). Details: <code>recipe_guide.html</code> §6.3.</p>
+<h2 id="sequence-parameters">SequenceStep — <code>parameters</code>, <code>locals</code> and <code>type: local</code></h2>
+<p>The called sequence keeps its <code>parameters:</code> list (names only — no defaults) and drops <code>locals:</code>, which is refused at load. The call passes the values in its <code>inputs</code>, and a step inside reads them with <code>{type: local, local_name: &lt;name&gt;}</code>, as before — read-only now. The call has no <code>step_name</code>: its row is named after the sequence, plus the values of an indexed call.</p>
+<pre><code class="language-yaml"># old
+- steptype: SequenceStep
+  step_name: "AIO Tests slot{slot}"
+  sequence: {type: internal, name: AIO_Tests}
+  input_mapping:
+    slot: {type: direct, value: [1, 2, 4], indexed: true}
+---
+sequence_name: AIO_Tests
+parameters: [slot]
+locals:
+  slot: 1
+# new
+- steptype: Sequence
+  sequence_name: AIO_Tests          # rows: AIO_Tests [slot=1], [slot=2], [slot=4]
+  inputs:
+    slot: {indexed: [1, 2, 4]}
+---
+sequence_name: AIO_Tests
+parameters: [slot]</code></pre>
+<p>Every parameter the sequence declares must be given by every call, and a call may give nothing else; a <code>local</code> naming an undeclared parameter is refused too — all at load time. A value that should outlive the sequence, or that a step writes, is a global (<code>globals</code> in the header, <code>{type: global}</code> on outputs).</p>
 <h2 id="pythonmodulestep-action-type">PythonModuleStep — action_type</h2>
 <p><code>read_attribute</code> and <code>write_attribute</code> are dropped. If your step uses these, replace them with a <code>PythonModule</code> step that calls a wrapper method instead.</p>
 <h2 id="userwritestep-serial-port-mode">UserWriteStep — serial-port mode</h2>

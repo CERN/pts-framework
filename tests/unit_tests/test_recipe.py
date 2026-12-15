@@ -515,15 +515,10 @@ def test_an_output_named_like_its_type_keeps_its_name():
     assert "steps[1] 'Only wait': outputs -> range -> max: Field required" in _problem(text)
 
 
-def test_a_template_problem_reads_as_the_template_s():
-    text = INDEXED.replace("      method_name: add\n", "")
-    assert "steps[1] 'Add numbers': template -> method_name: Field required" in _problem(text)
-
-
 def test_a_numeric_output_name_reads_as_a_name():
     """`1:` under outputs is a key, not a list position - and its union tag still goes."""
-    text = _valid_with_outputs("    outputs:\n      1: {type: equals}\n")
-    assert "steps[1] 'Only wait': outputs -> 1 -> value: Field required" in _problem(text)
+    text = _valid_with_outputs("    outputs:\n      1: {type: range, min: 1}\n")
+    assert "steps[1] 'Only wait': outputs -> 1 -> max: Field required" in _problem(text)
 
 
 def test_steps_written_without_the_dash_are_not_a_list():
@@ -556,19 +551,6 @@ def test_a_bare_steptype_reads_as_a_missing_one():
 def test_a_bare_output_type_reads_as_a_missing_one():
     text = _valid_with_outputs("    outputs:\n      r: {type: }\n")
     assert "steps[1] 'Only wait': outputs -> r -> type: Field required" in _problem(text)
-
-
-def test_a_parameter_set_that_is_not_a_mapping_names_no_python_class():
-    second_set = "      - inputs: {a: 2, b: 3}\n        expect: {sum: 5}\n"
-    message = _problem(INDEXED.replace(second_set, "      - 5\n"))
-    assert "parameter_sets[2]: Input should be a valid dictionary" in message
-    assert "ParameterSet" not in message
-
-
-def test_a_parameter_set_is_counted_from_one():
-    text = INDEXED.replace("      - inputs: {a: 2, b: 3}\n", "      - bogus: {a: 2, b: 3}\n")
-    message = _problem(text)
-    assert "steps[1] 'Add numbers': parameter_sets[2] -> bogus: Extra inputs" in message
 
 
 def test_a_sequence_step_names_the_sequence_it_calls():
@@ -609,15 +591,6 @@ steps:
 
     assert step.process_inputs(Runtime(globals=dict(recipe.globals))) == {"x": "start"}
     assert step.outputs == {0: {"type": "global", "global_name": 7}}
-
-
-def test_a_bare_skip_on_an_indexed_step_leaves_the_template_s_own():
-    """A bare `skip:` is no skip; the generated steps keep whatever the template says."""
-    text = INDEXED.replace(
-        "      method_name: add\n", "      method_name: add\n      skip: true\n"
-    ).replace("    step_name: Add numbers\n", "    step_name: Add numbers\n    skip:\n")
-    steps = Recipe.from_yaml_text(text).sequences["Main"].steps
-    assert [step.skip for step in steps] == [True, True]
 
 
 def test_to_summary_covers_every_step_that_will_emit_events():
@@ -661,10 +634,10 @@ def test_the_pythonmodule_demo_recipe_parses_and_knows_its_folder():
     assert recipe.base_dir == str(PYTHONMODULE_DEMO.resolve().parent)
 
 
-def test_the_indexed_demo_recipe_expands_every_parameter_set():
+def test_the_indexed_demo_recipe_expands_every_position():
     """resources/recipes/indexedstep_recipes/indexedstep_demo.yml is the Indexed showcase: two
-    authored steps, thirteen real ones, each named after its own parameters
-    and none of them an Indexed step by the time the Sequencer sees it."""
+    authored steps, thirteen real ones, each named after its own values
+    and all of them ordinary steps by the time the Sequencer sees it."""
     recipe = Recipe.from_file(str(INDEXED_DEMO))
 
     steps = recipe.sequences["Main"].steps
@@ -684,7 +657,7 @@ def test_the_indexed_demo_recipe_expands_every_parameter_set():
         "Even check [number=7]",
     ]
     assert all(isinstance(step, PythonModuleStep) for step in steps)
-    # The template's shared outputs reached every generated step.
+    # The shared output reached every generated step.
     assert steps[-1].outputs == {"even": {"type": "passfail"}}
 
 
@@ -763,8 +736,9 @@ def test_the_user_loading_demo_recipe_parses():
 
 def test_the_sequence_demo_recipe_builds_its_call_tree():
     """resources/recipes/sequencestep_recipes/sequencestep_demo.yml is the Sequence
-    showcase: main calls groups, one of them twice, groups nest, an Indexed step
-    expands inside a group and a group is called from teardown."""
+    showcase: main calls groups, one of them twice, groups nest, indexed values
+    expand inside a group, a parameterized group is called once per value and a
+    group is called from teardown."""
     main = Recipe.from_file(str(SEQUENCE_DEMO)).sequences["Main"]
 
     assert [step.name for step in main.steps] == [
@@ -773,6 +747,9 @@ def test_the_sequence_demo_recipe_builds_its_call_tree():
         "Calibrate",
         "PowerCycle",
         "Optional checks",
+        "Parity [number=2]",
+        "Parity [number=4]",
+        "Parity [number=6]",
     ]
     first_cycle, calibrate, second_cycle = main.steps[1], main.steps[2], main.steps[3]
     assert first_cycle.sequence is not second_cycle.sequence
@@ -797,6 +774,9 @@ def test_the_sequence_demo_recipe_runs_to_its_intended_verdicts():
         ("Calibrate", ResultType.FAIL),
         ("PowerCycle", ResultType.PASS),
         ("Optional checks", ResultType.DONE),
+        ("Parity [number=2]", ResultType.PASS),
+        ("Parity [number=4]", ResultType.PASS),
+        ("Parity [number=6]", ResultType.PASS),
         ("Shutdown", ResultType.DONE),
     ]
     skipped = results[4].subresults
@@ -804,7 +784,7 @@ def test_the_sequence_demo_recipe_runs_to_its_intended_verdicts():
         ("Even check", ResultType.SKIP),
         ("Tidy up", ResultType.DONE),
     ]
-    assert len(real_step_results(results)) == 15
+    assert len(real_step_results(results)) == 18
 
 
 def every_step_type(steps):
@@ -935,13 +915,24 @@ def test_the_showcases_carry_no_deliberate_fail(showcase):
     example_tests = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(example_tests)
 
-    def python_steps(steps):
+    def python_steps(steps, parameters):
+        """(step, its input values) for every PythonModule step under these steps.
+
+        A {type: local} input is replaced by the value the enclosing call
+        supplied; any other dict input is not a plain value and fails here."""
         found = []
         for step in steps:
             if isinstance(step, SequenceStep):
-                found.extend(python_steps(step.sequence.steps + step.sequence.teardown_steps))
+                inside = step.sequence.steps + step.sequence.teardown_steps
+                found.extend(python_steps(inside, step.inputs))
             elif isinstance(step, PythonModuleStep):
-                found.append(step)
+                values = {}
+                for name, value in step.inputs.items():
+                    if isinstance(value, dict):
+                        assert value["type"] == "local", step.name
+                        value = parameters[value["local_name"]]
+                    values[name] = value
+                found.append((step, values))
         return found
 
     main = Recipe.from_file(str(showcase)).sequences["Main"]
@@ -949,11 +940,11 @@ def test_the_showcases_carry_no_deliberate_fail(showcase):
     for call in main.steps:
         if call.name not in CORRECTED_GROUPS:
             continue
-        for step in python_steps([call]):
+        for step, values in python_steps([call], {}):
             if step.method_name not in ("add", "is_even"):
                 continue
             checked += 1
-            returned = getattr(example_tests, step.method_name)(**step.inputs)
+            returned = getattr(example_tests, step.method_name)(**values)
             for name, check in step.outputs.items():
                 if check["type"] == "equals":
                     assert returned[name] == check["value"], step.name
@@ -1053,53 +1044,182 @@ def test_a_version_that_is_not_a_version_is_reported(caplog):
 # Indexed steps - expanded while the recipe loads
 # --------------------------------------------------------------------------
 
-#: Two parameter sets, the terse spelling indexedstep_demo.yml uses.
 INDEXED = f"""\
-name: Indexed demo
+name: Indexed
 version: {CURRENT_VERSION}
-""" + """\n---
+---
 sequence_name: Main
 steps:
-  - steptype: Indexed
+  - steptype: PythonModule
     step_name: Add numbers
-    description: Additions with their own expected sums.
-    template:
-      steptype: PythonModule
-      module: example_tests.py
-      method_name: add
-    parameter_sets:
-      - inputs: {a: 1, b: 1}
-        expect: {sum: 2}
-      - inputs: {a: 2, b: 3}
-        expect: {sum: 5}
+    module: example_tests.py
+    method_name: add
+    inputs:
+      a: {{Indexed: [2, 2, 4]}}
+      b: {{indexed: [4, 6, 6]}}
+    outputs:
+      sum: {{type: equals, Indexed: [6, 8, 10]}}
 """
 
 
 def test_an_indexed_step_is_expanded_into_real_steps_at_load_time():
-    """Nothing loops at run time: the recipe holds N ordinary steps, and the
-    Indexed steptype is gone before anything is built."""
-    recipe = Recipe.from_yaml_text(INDEXED)
+    steps = Recipe.from_yaml_text(INDEXED).sequences["Main"].steps
 
-    steps = recipe.sequences["Main"].steps
     assert [step.name for step in steps] == [
-        "Add numbers [a=1, b=1]",
-        "Add numbers [a=2, b=3]",
+        "Add numbers [a=2, b=4]",
+        "Add numbers [a=2, b=6]",
+        "Add numbers [a=4, b=6]",
     ]
-    # A set's inputs are direct values, and a direct value is now the value.
-    assert [step.inputs["a"] for step in steps] == [1, 2]
-    assert [step.outputs["sum"]["value"] for step in steps] == [2, 5]
+    assert [step.inputs for step in steps] == [{"a": 2, "b": 4}, {"a": 2, "b": 6}, {"a": 4, "b": 6}]
+    assert [step.outputs["sum"]["value"] for step in steps] == [6, 8, 10]
 
 
-def test_continue_on_error_on_the_wrapper_reaches_every_generated_step():
-    """"Do not continue past this indexed step" can only be said on the wrapper,
-    so it carries to every row - the same way `skip` does."""
-    text = INDEXED.replace(
-        "    step_name: Add numbers\n", "    step_name: Add numbers\n    continue_on_error: false\n"
+def test_generated_steps_have_ids_of_their_own():
+    steps = Recipe.from_yaml_text(INDEXED).sequences["Main"].steps
+    assert len({step.id for step in steps}) == 3
+
+
+def test_an_indexed_step_pre_fills_one_table_row_per_run():
+    summary = Recipe.from_yaml_text(INDEXED).to_summary()
+    names = [row.step_name for row in summary[0].steps]
+    assert names == ["Add numbers [a=2, b=4]", "Add numbers [a=2, b=6]", "Add numbers [a=4, b=6]"]
+
+
+def test_unequal_indexed_lists_are_refused_with_the_step():
+    text = INDEXED.replace("[4, 6, 6]", "[4, 6]")
+    with pytest.raises(RecipeError) as error:
+        Recipe.from_yaml_text(text)
+    assert "Add numbers" in str(error.value)
+    assert "same length" in str(error.value)
+
+
+PARAMETERS = f"""\
+name: Parameters
+version: {CURRENT_VERSION}
+globals:
+  seen: []
+---
+sequence_name: Main
+steps:
+  - steptype: Sequence
+    sequence_name: Slot
+    inputs:
+      slot: {{indexed: [1, 2, 4]}}
+      mode: fast
+---
+sequence_name: Slot
+parameters: [slot, mode]
+steps:
+  - steptype: PythonModule
+    step_name: Even check
+    module: example_tests.py
+    method_name: is_even
+    inputs:
+      number: {{type: local, local_name: slot}}
+    outputs:
+      even: {{type: pass}}
+"""
+
+
+def test_an_indexed_call_runs_the_sequence_once_per_value():
+    recipe = Recipe.from_yaml_text(PARAMETERS)
+    recipe.base_dir = str(DEMOS / "common")
+    main = recipe.sequences["Main"]
+
+    assert [step.name for step in main.steps] == ["Slot [slot=1]", "Slot [slot=2]", "Slot [slot=4]"]
+    _result, results = run_sequence(Runtime(base_dir=recipe.base_dir), main)
+
+    inner = real_step_results(results)
+    assert [r.inputs["number"] for r in inner] == [1, 2, 4]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "words"),
+    [
+        ("      mode: fast\n", "", "mode"),  # declared, not supplied
+        # supplied, not declared
+        ("      mode: fast\n", "      mode: fast\n      solt: 3\n", "solt"),
+    ],
+)
+def test_a_call_must_supply_exactly_the_declared_parameters(old, new, words):
+    with pytest.raises(RecipeError) as error:
+        Recipe.from_yaml_text(PARAMETERS.replace(old, new))
+    assert words in str(error.value)
+    assert "Slot" in str(error.value)
+
+
+def test_a_local_the_sequence_does_not_declare_is_refused():
+    text = PARAMETERS.replace("local_name: slot", "local_name: slto")
+    with pytest.raises(RecipeError) as error:
+        Recipe.from_yaml_text(text)
+    assert "slto" in str(error.value)
+    assert "Even check" in str(error.value)
+
+
+PASSED_DOWN = f"""\
+name: Passed down
+version: {CURRENT_VERSION}
+---
+sequence_name: Main
+steps:
+  - steptype: Sequence
+    sequence_name: Board
+    inputs:
+      slot: {{indexed: [1, 2, 4]}}
+---
+sequence_name: Board
+parameters: [slot]
+steps:
+  - steptype: Sequence
+    sequence_name: Slot
+    inputs:
+      slot: {{type: local, local_name: slot}}
+      mode: fast
+---
+sequence_name: Slot
+parameters: [slot, mode]
+steps:
+  - steptype: PythonModule
+    step_name: Even check
+    module: example_tests.py
+    method_name: is_even
+    inputs:
+      number: {{type: local, local_name: slot}}
+    outputs:
+      even: {{type: pass}}
+"""
+
+
+def test_a_call_passes_its_own_parameter_down():
+    recipe = Recipe.from_yaml_text(PASSED_DOWN)
+    recipe.base_dir = str(DEMOS / "common")
+
+    _result, results = run_sequence(Runtime(base_dir=recipe.base_dir), recipe.sequences["Main"])
+
+    assert [r.inputs["number"] for r in real_step_results(results)] == [1, 2, 4]
+
+
+def test_a_sequence_with_parameters_started_on_its_own_errors_where_it_reads_one():
+    recipe = Recipe.from_yaml_text(PARAMETERS)
+    recipe.base_dir = str(DEMOS / "common")
+
+    result, results = run_sequence(Runtime(base_dir=recipe.base_dir), recipe.sequences["Slot"])
+
+    assert result is ResultType.ERROR
+    assert "slot" in results[0].error_summary
+
+
+def test_an_indexed_step_inside_a_called_sequence_is_expanded_as_usual():
+    text = PARAMETERS.replace(
+        "      number: {type: local, local_name: slot}\n",
+        "      number: {indexed: [6, 8]}\n",
     )
-    steps = Recipe.from_yaml_text(text).sequences["Main"].steps
-
-    assert len(steps) == 2
-    assert [step.continue_on_error for step in steps] == [False, False]
+    recipe = Recipe.from_yaml_text(text)
+    first_call = recipe.sequences["Main"].steps[0]
+    assert [s.name for s in first_call.sequence.steps] == [
+        "Even check [number=6]",
+        "Even check [number=8]",
+    ]
 
 
 def test_a_step_defaults_to_continuing_past_its_own_error():
@@ -1121,58 +1241,6 @@ def test_the_dropped_critical_field_is_refused_by_name():
 
     assert "critical" in str(error.value)
     assert "Only wait" in str(error.value)
-
-
-def test_generated_steps_have_ids_of_their_own():
-    """The step table is keyed by step id, so N rows need N ids."""
-    steps = Recipe.from_yaml_text(INDEXED).sequences["Main"].steps
-
-    assert len({step.id for step in steps}) == len(steps)
-
-
-def test_an_indexed_step_pre_fills_one_table_row_per_set():
-    """What a frontend receives in RecipeLoaded - no frontend knows the
-    steptype exists, it just gets more rows."""
-    recipe = Recipe.from_yaml_text(INDEXED)
-
-    rows = recipe.to_summary()[0].steps
-    assert [row.step_name for row in rows] == [
-        "Add numbers [a=1, b=1]",
-        "Add numbers [a=2, b=3]",
-    ]
-
-
-def test_an_indexed_step_without_its_own_keys_is_refused_with_context():
-    text = INDEXED.replace("    parameter_sets:\n", "    other_key:\n")
-
-    with pytest.raises(RecipeError) as error:
-        Recipe.from_yaml_text(text)
-
-    assert "parameter_sets" in str(error.value)
-    assert "Main" in str(error.value)
-
-
-def test_a_broken_template_is_reported_before_anything_is_built():
-    """The template is checked as the step it will become."""
-    text = INDEXED.replace("      method_name: add\n", "")
-
-    with pytest.raises(RecipeError) as error:
-        Recipe.from_yaml_text(text)
-
-    assert "template" in str(error.value)
-    assert "method_name" in str(error.value)
-
-
-def test_the_indexed_keys_are_case_insensitive_but_parameter_names_are_not():
-    """The recipe's own language is case-insensitive; argument names are
-    Python keyword arguments and must survive exactly as written."""
-    text = INDEXED.replace("    template:", "    TEMPLATE:").replace(
-        "      - inputs: {a: 1, b: 1}", "      - INPUTS: {a: 1, B: 1}"
-    )
-    recipe = Recipe.from_yaml_text(text)
-
-    first = recipe.sequences["Main"].steps[0]
-    assert set(first.inputs) == {"a", "B"}
 
 
 # --- step_source.py: the YAML behind each step table row ----------------------
@@ -1247,16 +1315,33 @@ Steps:
 
 def test_every_expanded_indexed_row_highlights_its_authored_block(tmp_path):
     """The generated steps exist in no file, so each of them points at the one
-    Indexed block the author wrote."""
+    indexed block the author wrote."""
     path = tmp_path / "recipe.yml"
     path.write_text(INDEXED, encoding="utf-8")
 
-    first, second = step_source.step_sources_by_sequence(str(path))["Main"]
+    first, second, third = step_source.step_sources_by_sequence(str(path))["Main"]
 
-    assert first == second
+    assert first == second == third
     block = highlighted(first)
-    assert block[0] == "  - steptype: Indexed"
-    assert block[-1] == "        expect: {sum: 5}"
+    assert block[0] == "  - steptype: PythonModule"
+    assert block[-1] == "      sum: {type: equals, Indexed: [6, 8, 10]}"
+
+
+def test_an_indexed_call_gives_each_run_its_call_row_and_the_called_rows(tmp_path):
+    path = tmp_path / "r.yml"
+    path.write_text(PARAMETERS, encoding="utf-8")
+    recipe = Recipe.from_file(str(path))
+
+    sources = step_source.step_sources_by_sequence(str(path))
+
+    # Same order as the step table: call, its step, call, its step, ...
+    rows = recipe.to_summary()[0].steps
+    assert len(sources["Main"]) == len(rows) == 6
+    for call_row in (0, 2, 4):
+        assert rows[call_row].is_group
+        assert sources["Main"][call_row].highlights is False
+        assert "sequence_name: Slot" in sources["Main"][call_row].text.split("\n")
+        assert "step_name: Even check" in highlighted(sources["Main"][call_row + 1])[1]
 
 
 def test_a_recipe_that_cannot_be_read_costs_only_the_panel(tmp_path):
@@ -1283,7 +1368,9 @@ def test_the_full_showcase_has_a_source_for_every_row():
             block = "\n".join(highlighted(source))
             if row.is_group:
                 # A call's row shows the sequence it calls, whole.
-                assert f"sequence_name: {row.step_name}" in source.text.split("\n")
+                # (a call with indexed inputs is named "Parity [number=2]")
+                called = row.step_name.split(" [")[0]
+                assert f"sequence_name: {called}" in source.text.split("\n")
                 assert source.highlights is False
             elif " [" not in row.step_name:
                 assert f"step_name: {row.step_name}" in block
@@ -1291,7 +1378,7 @@ def test_the_full_showcase_has_a_source_for_every_row():
 
 def test_a_python_module_row_carries_the_file_its_module_names(tmp_path):
     """What the step table's "Open Python file" opens: resolved beside the
-    recipe as a run resolves it, for every row that runs Python - an Indexed
+    recipe as a run resolves it, for every row that runs Python - an indexed
     step's generated rows too - and nothing for any other row."""
     module_file = tmp_path / "bench_tests.py"
     module_file.write_text("def add(a, b):\n    return {'sum': a + b}\n", encoding="utf-8")
@@ -1311,17 +1398,13 @@ steps:
     wait_time: '0'
   - steptype: Sequence
     sequence_name: Sub
-  - steptype: Indexed
+  - steptype: PythonModule
     step_name: Add many
-    template:
-      steptype: PythonModule
-      module: bench_tests.py
-      method_name: add
-    parameter_sets:
-      - inputs: {{a: 1, b: 1}}
-        expect: {{sum: 2}}
-      - inputs: {{a: 2, b: 3}}
-        expect: {{sum: 5}}
+    module: bench_tests.py
+    method_name: add
+    inputs:
+      a: {{indexed: [1, 2]}}
+      b: {{indexed: [1, 3]}}
   - steptype: PythonModule
     step_name: Ghost
     module: not_written_yet.py
@@ -1353,8 +1436,7 @@ steps:
 
 def test_an_unknown_mapping_type_is_refused_when_the_recipe_loads():
     """`Step.process_inputs` would only meet it while the step runs, which
-    means on the bench. `local` is the one that bites: it existed until the
-    scope was dropped, so a recipe may still spell it."""
+    means on the bench."""
     text = VALID.replace(
         "  - steptype: Wait\n    step_name: Only wait\n    wait_time: '0.01'\n",
         "  - steptype: PythonModule\n"
@@ -1362,9 +1444,9 @@ def test_an_unknown_mapping_type_is_refused_when_the_recipe_loads():
         "    module: m.py\n"
         "    method_name: add\n"
         "    inputs:\n"
-        "      a: {type: local, local_name: x}\n",
+        "      a: {type: lokal, local_name: x}\n",
     )
-    with pytest.raises(RecipeError, match="unknown type 'local'"):
+    with pytest.raises(RecipeError, match="unknown type 'lokal'"):
         Recipe.from_yaml_text(text)
 
 
@@ -1427,12 +1509,11 @@ CALL_LINE = "  - steptype: Sequence\n    sequence_name: Group\n"
     ("key", "line"),
     [
         ("step_name", "    step_name: Cycle\n"),
-        ("inputs", "    inputs: {a: 1}\n"),
         ("outputs", "    outputs: {x: {type: pass}}\n"),
         ("id", "    id: 00000000-0000-0000-0000-000000000001\n"),
     ],
 )
-def test_a_sequence_step_may_not_carry_a_step_name_inputs_outputs_or_id(key, line):
+def test_a_sequence_step_may_not_carry_a_step_name_outputs_or_id(key, line):
     """A call is named after the sequence it calls, shares the run's globals,
     takes its verdict from its steps and gets fresh ids per call."""
     text = ONE_CALL.replace(CALL_LINE, CALL_LINE + line)
@@ -1453,35 +1534,6 @@ def test_a_sequence_step_needs_no_step_name_but_needs_a_sequence_name():
     message = str(error.value)
     assert "sequence_name" in message
     assert "step_name" not in message
-
-
-def test_a_sequence_step_cannot_be_the_template_of_an_indexed_step():
-    """A sequence is a group of steps; Indexed parametrizes one step. The two
-    do not mix."""
-    text = f"""\
-name: Mixed
-version: {CURRENT_VERSION}
----
-sequence_name: Main
-steps:
-  - steptype: Indexed
-    step_name: Repeat the group
-    template:
-      steptype: Sequence
-      sequence_name: Group
-    parameter_sets:
-      - inputs: {{a: 1}}
----
-sequence_name: Group
-steps:
-  - steptype: Wait
-    step_name: Inside
-    wait_time: '0'
-"""
-    with pytest.raises(RecipeError) as error:
-        Recipe.from_yaml_text(text)
-
-    assert "Sequence step cannot be the 'template'" in str(error.value)
 
 
 # --------------------------------------------------------------------------
@@ -1636,29 +1688,6 @@ def test_a_sequence_that_calls_itself_directly_is_refused():
     assert "Shutdown -> Shutdown" in str(error.value)
 
 
-def test_an_indexed_step_inside_a_called_sequence_is_expanded_as_usual():
-    indexed = """\
-  - steptype: Indexed
-    step_name: Add numbers
-    template:
-      steptype: PythonModule
-      module: example_tests.py
-      method_name: add
-    parameter_sets:
-      - inputs: {a: 1, b: 1}
-      - inputs: {a: 2, b: 3}
-"""
-    text = NESTED.replace(SETTLE_BODY, SETTLE_BODY + indexed)
-    first = Recipe.from_yaml_text(text).sequences["Main"].steps[0]
-    settle = first.sequence.steps[1]
-
-    assert [step.name for step in settle.sequence.steps] == [
-        "Settle wait",
-        "Add numbers [a=1, b=1]",
-        "Add numbers [a=2, b=3]",
-    ]
-
-
 def test_a_row_inside_a_called_sequence_shows_that_sequence(tmp_path):
     """The panel shows the sequence the clicked step is in - and a call's own row
     shows what the call runs: the called sequence, whole, nothing picked out."""
@@ -1744,23 +1773,6 @@ steps:
   - steptype: Sequence
     sequence_name: Called
     image_path: called_step.png
-  - steptype: Indexed
-    step_name: Each
-    image_path: wrapper.png
-    template:
-      steptype: Wait
-      wait_time: 0
-    parameter_sets:
-      - inputs: {{a: 1}}
-  - steptype: Indexed
-    step_name: Own
-    image_path: wrapper.png
-    template:
-      steptype: Wait
-      wait_time: 0
-      image_path: template.png
-    parameter_sets:
-      - inputs: {{a: 1}}
 teardown_steps:
   - steptype: Wait
     step_name: Tidy
@@ -1780,8 +1792,6 @@ _PICTURE_FILES = (
     "fixture.png",
     "probe.png",
     "called_step.png",
-    "wrapper.png",
-    "template.png",
     "tidy.png",
     "called.png",
     "inner.png",
@@ -1813,15 +1823,6 @@ def test_every_picture_is_resolved_beside_the_recipe(tmp_path):
     assert main.steps[2].sequence.steps[0].image_path == where("inner.png")
     assert main.teardown_steps[0].image_path == where("tidy.png")
     assert recipe.load_notices == ()
-
-
-def test_an_indexed_template_picture_wins_over_the_wrapper(tmp_path):
-    """The picture follows the description: the wrapper's, unless the
-    template names its own."""
-    main = _picture_recipe(tmp_path).sequences["Main"]
-
-    assert main.steps[3].image_path == str((tmp_path / "wrapper.png").resolve())
-    assert main.steps[4].image_path == str((tmp_path / "template.png").resolve())
 
 
 def test_the_summaries_carry_the_resolved_pictures(tmp_path):
@@ -1999,23 +2000,6 @@ steps:
   - steptype: Sequence
     sequence_name: Called
     graph: sine
-  - steptype: Indexed
-    step_name: Each
-    graph: sine
-    template:
-      steptype: Wait
-      wait_time: 0
-    parameter_sets:
-      - inputs: {{a: 1}}
-  - steptype: Indexed
-    step_name: Own
-    graph: sine
-    template:
-      steptype: Wait
-      wait_time: 0
-      graph: other
-    parameter_sets:
-      - inputs: {{a: 1}}
   - steptype: Wait
     step_name: Plain
     wait_time: 0
@@ -2037,11 +2021,7 @@ def _graph_recipe(tmp_path):
 def test_graph_on_every_step_type_loads(tmp_path):
     steps = _graph_recipe(tmp_path).sequences["Main"].steps
     assert [step.graph for step in steps[:6]] == ["sine"] * 6
-    # The Indexed wrapper's generated step carries the wrapper's graph ...
-    assert steps[6].graph == "sine"
-    # ... unless the template names its own.
-    assert steps[7].graph == "other"
-    assert steps[8].graph is None
+    assert steps[6].graph is None
 
 
 def test_summary_rows_carry_graph(tmp_path):

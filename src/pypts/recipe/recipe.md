@@ -54,10 +54,9 @@ For a tool that checks a recipe rather than loads it — the Recipe Creator's ve
    file, bad YAML or a non-mapping header → `RecipeError`.
 3. **Normalize** — the recipe language is case-insensitive. Keys of the header, sequences,
    steps and input/output entries are lowercased, and so are a step's `steptype` and an
-   entry's `type`. Other values keep their case, and so do input/output *entry names*. An
-   `Indexed` step's `template` is normalized as a step, and each `parameter_sets` entry's
-   keys are lowercased (the argument and output names inside `inputs` / `expect` keep their
-   case). The steptype's rule is public as
+   entry's `type`. Other values keep their case, and so do input/output *entry names*. A
+   range bound written `{indexed: [...]}` has its key lowercased too (`_normalize_entry()`).
+   The steptype's rule is public as
    `steptype_key(steptype)` (`"Wait"` → `"wait"`, anything not text → `""`), for a tool that
    looks a step up in `STEP_TYPE_REQUIRED` or `STEP_SCHEMAS` — the Recipe Creator's form does.
 4. **Validate** (`recipe_schema.py`, via `validate_document()`) —
@@ -76,7 +75,7 @@ For a tool that checks a recipe rather than loads it — the Recipe Creator's ve
    then comes back as `model_dump()` with its defaults filled in (`report_metadata` names
    stripped); each sequence as `model_dump(exclude_unset=True)` — only what the recipe
    wrote, with numbers read as text where a name is expected, so the step constructors keep
-   their own defaults and an `Indexed` wrapper's unset `skip` stays unset.
+   their own defaults.
 5. **Version check** (unless `check_version=False`) — `_check_framework_version()` compares the header's `version` (the
    pypts version the recipe was written for) with the running pypts, **major.minor only**.
    Warn-only during the refactor: an ERROR in the log and the sentence added to
@@ -86,9 +85,11 @@ For a tool that checks a recipe rather than loads it — the Recipe Creator's ve
    sequence, `main_sequence` exists (case-insensitive; empty means the first sequence).
 7. **Build** — each sequence, each step through `step.registry.build_step()` (a `KeyError`,
    `ValueError` or `TypeError` from a constructor becomes a `RecipeError` naming sequence,
-   position and step). The first thing `_build_steps()` does is expand every `Indexed` step
-   into one ordinary step mapping per parameter set (`step/indexed_step.py`) — so steps
-   inside called sequences expand too, and nothing downstream ever sees the steptype. A
+   position and step). The first thing `_build_steps()` does is expand every step
+   carrying an indexed value (`{indexed: [...]}`) into one ordinary step mapping per position
+   (`_expand_indexed_steps()` → `step/indexed_step.py`) — so steps inside called sequences
+   expand too, and nothing downstream ever sees an indexed value. Then every step's `local`
+   inputs are checked against its sequence's `parameters` (`_check_locals()`), and a
    `Sequence` step gets a fresh copy of the sequence it calls (below). `_build_sequence()`
    fills a sequence's absent optional keys from `SEQUENCE_DEFAULTS` with `apply_defaults()`.
 8. **Resolve pictures** (`load_recipe` only, once `base_dir` is set) — `resolve_images()`
@@ -141,16 +142,25 @@ A `steptype: Sequence` step calls another sequence document by `sequence_name`
 **fresh copy** of the called sequence for every call (`_build_steps()` →
 `_called_sequence()`), so no two calls share a `Step` or a UUID, and a sequence may be called
 any number of times. Refused with sequence, position and chain: an unknown `sequence_name`, a
-call to the main sequence, and recursion (`Main -> A -> B -> A`). The shape of the call
-(`sequence_name` required, and not empty or only spaces; `step_name`, `inputs`, `outputs`, `id` refused with the reasons in
-`step/sequence_step.REFUSED_KEYS`; not an `Indexed` template) is checked by
-`SequenceStepSchema` and `IndexedStepSchema` in `recipe_schema.py`.
+call to the main sequence, recursion (`Main -> A -> B -> A`), a parameter the called sequence
+declares and the call's `inputs` leave out, and an `inputs` name it does not declare. The
+shape of the call (`sequence_name` required, and not empty or only spaces; `step_name`,
+`outputs`, `id` refused with the reasons in `step/sequence_step.REFUSED_KEYS`; `inputs`
+entries as any step's, `{indexed: [...]}` included) is checked by `SequenceStepSchema` in
+`recipe_schema.py`.
+
+**Parameters.** A sequence document may declare `parameters: [names]` (no defaults;
+`SequenceSchema` refuses an empty name and a name given twice). A step inside reads one with
+`{type: local, local_name: <name>}`; a `local` naming a parameter its own sequence does not
+declare is refused at load (`_check_locals()`). An indexed call (`{indexed: [...]}` in a
+call's `inputs`) expands into one call per value, rows named `Parity [number=2]`, … —
+`step/step.md` §2.8 has the run-time half.
 
 `step_source.py` walks the same depth-first order to give every step-table row its click-panel text.
 
-**Stage 1 (transitional):** every sequence document is still built, each as the root of its
-own tree, so any sequence can still be started. Stage 2 makes main the only runnable one and
-adds the "never called from main" warning.
+Every sequence document is built, each as the root of its own tree, so every sequence can be
+started, not only main. A sequence with parameters started on its own
+runs; a step reading a parameter then ends in ERROR.
 
 ## Format rules (`recipe_schema.py`)
 
@@ -164,19 +174,18 @@ The constants below are plain data, read by the Recipe Creator's verificator and
 | `HEADER_REQUIRED` | `name`, `version` |
 | `HEADER_DEFAULTS` | `description`, `main_sequence` (empty = first), `globals` (`{}`), `report_metadata` |
 | `REPORT_METADATA_DEFAULT` | `("serial_number",)` — a convention, not a constraint; `[]` means none |
-| `SEQUENCE_REQUIRED` / `SEQUENCE_DEFAULTS` | `sequence_name`, `steps` (at least one) / `description`, `image_path` (None), `teardown_steps` |
+| `SEQUENCE_REQUIRED` / `SEQUENCE_DEFAULTS` | `sequence_name`, `steps` (at least one) / `description`, `image_path` (None), `parameters` (`[]`), `teardown_steps` |
 | `STEP_REQUIRED` | `steptype`, `step_name` |
 | `UNNAMED_STEP_TYPES` | `("sequence",)` — exempt from `step_name`; a Sequence step is named after the sequence it calls |
 | `STEP_COMMON_DEFAULTS` | `description`, `image_path` (None), `graph` (None — the name of a live data stream, kept as written, never resolved as a path), `skip`, `continue_on_error` (default `True`) — accepted by every steptype |
 | `STEP_TYPE_REQUIRED` | Per lowercase steptype: the extra required keys. **Its keys are the only steptypes a recipe may name** |
 | `STEP_TYPE_NAMES` | Per lowercase steptype: its spelling for an author (`PythonModule`, `Wait`, …), as the guide and demos write it. The Recipe Creator's Add Step menus show these |
 | `STEP_TYPE_DEFAULTS` | Per steptype: its optional keys and their defaults |
-| `EXPANDED_STEP_TYPES` | `("indexed",)` — in the rules, never in the registry |
-| `INPUT_TYPES` | `global` (needs `global_name`). A non-mapping input is a literal |
-| `OUTPUT_TYPES` | `pass`, `passfail`, `equals` (`value`), `range` (`min`, `max`), `global` (`global_name`). Every output is a mapping naming its type |
+| `INPUT_TYPES` | `global` (needs `global_name`), `local` (needs `local_name`: a parameter of the step's sequence). A non-mapping input is a literal; `{indexed: [...]}` (no `type`) is an indexed value |
+| `OUTPUT_TYPES` | `pass`, `passfail`, `equals` (`value`, or `indexed` in its place), `range` (`min`, `max`, either may be `{indexed: [...]}`), `global` (`global_name`). Every output is a mapping naming its type |
 
-Removed sequence keys, on purpose: `setup_steps`, `parameters` / `outputs`, `locals`. There is
-one variable scope, `globals`, for the whole run.
+Removed sequence keys, on purpose: `setup_steps`, `outputs`, `locals`. There is one writable
+variable scope, `globals`, for the whole run; `parameters` (read-only) is a key.
 
 More constants serve a tool that checks or edits a recipe rather than loads it:
 
@@ -185,8 +194,8 @@ More constants serve a tool that checks or edits a recipe rather than loads it:
 | `OUTPUT_SCHEMAS` | Each output type's model, keyed as `OUTPUT_TYPES` (as `STEP_SCHEMAS` is for steptypes) |
 | `PASSFAIL_REFUSED_STEP_TYPES` | Steptypes that refuse a `passfail` output (`userinteraction`, `userwrite`), each with what the step returns instead — the reason in the refusal |
 | `output_types_for(steptype)` | `OUTPUT_SCHEMAS` without what the (lowercased) steptype refuses: the output-type list the Recipe Creator's and Editor v2's forms offer |
-| `REMOVED_SEQUENCE_KEYS` | The four removed sequence keys above, each with the sentence telling an author what to do instead: the reason `validate_document()` gives when a sequence carries one |
-| `RENAMED_STEP_TYPES` | Old steptype names (lowercased: `waitstep`, `sshconnectstep`, …) with what replaced them |
+| `REMOVED_SEQUENCE_KEYS` | The three removed sequence keys above, each with the sentence telling an author what to do instead: the reason `validate_document()` gives when a sequence carries one |
+| `RENAMED_STEP_TYPES` | Old steptype names (lowercased: `waitstep`, `sshconnectstep`, `indexed`, …) with what replaced them |
 
 **The author-facing words live on the fields.** Every field an author can write carries
 `Field(description=...)`, and every required one `examples=[...]`; the sentence saying what a
@@ -203,18 +212,17 @@ The models, from the base down:
 |------|---------|
 | `_RecipeModel` | The base of every model: unknown keys refused, numbers read as text, a bare key absent |
 | `HeaderSchema` / `SequenceSchema` | Document 1 / every further document |
-| `_StepFields` | `STEP_COMMON_DEFAULTS`; base of `SequenceStepSchema` and `IndexedStepSchema` |
+| `_StepFields` | `STEP_COMMON_DEFAULTS`; base of `_NamedStep` and `SequenceStepSchema` |
 | `_NamedStep` | `_StepFields` + `step_name`, `id`; base of `WaitStepSchema` |
 | `_OrdinaryStep` | `_NamedStep` + `inputs`, `outputs`; base of the `PythonModule`, `UserInteraction`, `UserWrite`, `UserLoading` models |
-| `PassOutput`, `PassfailOutput`, `EqualsOutput`, `RangeOutput`, `GlobalOutput` | One `outputs` entry each, picked by `type` (`OutputEntry`) |
-| `ParameterSet` | One `parameter_sets` entry of an `Indexed` step |
+| `PassOutput`, `PassfailOutput`, `EqualsOutput`, `RangeOutput`, `GlobalOutput` | One `outputs` entry each, picked by `type` (`OutputEntry`); `RangeOutput`'s bounds are `RangeBound` |
 
 What the models add to the constants:
 
 - A bare key (`description:`, read by YAML as `None`) counts as absent: an optional field
   keeps its default, a required one is `Field required` (`_RecipeModel`).
-- An unknown key is **refused** in the header, a sequence, a step, an output entry and a
-  parameter set (`extra="forbid"` on `_RecipeModel`, inherited by every model). Not in an
+- An unknown key is **refused** in the header, a sequence, a step and an output entry
+  (`extra="forbid"` on `_RecipeModel`, inherited by every model). Not in an
   `inputs` entry: that is a plain validator (`_input_entry()`), not a model (Known gaps). A typo
   (`teardown_step`, `main_sequnce`, `mx`) used to load in the header, a sequence or an
   output entry and quietly drop what it meant. A key in `REMOVED_SEQUENCE_KEYS` on a
@@ -235,11 +243,13 @@ What the models add to the constants:
   text, never the bool passfail judges (`PASSFAIL_REFUSED_STEP_TYPES`, the one declaration
   both the refusal and `output_types_for()` read). A `UserLoading` also returns text (a
   path) but is left to the run-time check, by choice.
-- An `Indexed` step refuses `id`, `inputs` and `outputs` on itself
-  (`INDEXED_STEP_REFUSED_KEYS`, each key with its reason). Its `template` may leave out
-  `step_name` (it is checked under the indexed step's name) but may not carry an `id` or be
-  a `Sequence` or `Indexed` step; a `parameter_sets` entry (`ParameterSet`) must carry at
-  least one of `inputs`/`expect` and nothing else.
+- An indexed value (`step/step.md` §2.9): `_indexed_entry()` takes `{indexed: [...]}` with
+  nothing beside it, a non-empty list of plain values (no mapping); a `global` or `local`
+  input cannot be indexed. `EqualsOutput` takes `value` or `indexed`, never both;
+  `RangeBound` takes any value that is not a mapping, or `{indexed: [...]}`
+  (`_range_bound()`). `_check_indexed_step()`, run by every
+  step model with `inputs` (`_OrdinaryStep`, `SequenceStepSchema`), refuses lists of unequal
+  length on one step and an indexed step carrying an `id`.
 
 ## `step_source.py` — the click panel's YAML
 
@@ -249,8 +259,9 @@ it: `step_sources_by_sequence(path)` → `{sequence_name: (StepSource per row, .
 (comments and formatting kept, from just after its `---` to just before the next), plus the
 step's `first_line` / `last_line` in it (0-based, inclusive), which the panel highlights.
 `StepSource.highlights` is False when nothing is highlighted. A row inside a called sequence
-gets that sequence's document; every row an `Indexed` step expands into highlights the
-authored `Indexed` block. Line positions come from
+gets that sequence's document; every row an indexed step expands into highlights the
+authored block. An indexed call gives, per position, the call row followed by the rows of
+the called sequence (`_rows_of_one()`). Line positions come from
 `yaml.compose_all` nodes; a list item is bounded by the next item's first line, with the blank
 lines and comments in front of it trimmed off. A `Sequence` step's own row shows the *called*
 sequence's whole document with nothing highlighted (`first_line = NO_LINE`), followed by that
@@ -261,19 +272,19 @@ recipe preview.
 A `StepSource` also carries `python_file`, for the step table's right-click *Open Python
 file*: the absolute path of the `.py` a PythonModule row runs, resolved against the recipe's
 folder by `step/python_module_step.py: find_module_file()` — so it is the file a run would
-use. An `Indexed` row gets its generated step's file; every other row, and a module that
+use. A row of an indexed step gets its generated step's file; every other row, and a module that
 cannot be found, gets `""`.
 
 Each `StepSource` also carries its `origin` (`StepOrigin`): the step *as authored* the row
 comes from — `sequence_name`, `list_name` (`steps` / `teardown_steps`), `index` in that list,
-and its `first_line` / `last_line` in the **whole** text. Every row of an `Indexed` step has the
-Indexed step, a call row the Sequence step in the caller, a row inside a called sequence that
+and its `first_line` / `last_line` in the **whole** text. Every row of an indexed step has that
+step, a call row the Sequence step in the caller, a row inside a called sequence that
 sequence's step. The Recipe Editor v2 goes from a table row to the step to edit with it.
 `step_sources_from_text(text, base_dir, label)` is the same for text not on disk;
 `step_sources_by_sequence(path)` reads the file and calls it, so the two always agree.
 
-The row order must match `Sequence.to_summary()` (steps, then teardown, an `Indexed` step once
-per parameter set, each call followed by the rows of the sequence it calls);
+The row order must match `Sequence.to_summary()` (steps, then teardown, an indexed step once
+per position, each call followed by the rows of the sequence it calls);
 `tests/unit_tests/test_recipe.py` pins the two together. A failure is a DEBUG line and an
 empty result (or a missing sequence), never an exception for the GUI.
 
@@ -295,8 +306,6 @@ The authoritative checklist is `step/step.md` §4. On the recipe side:
 
 ## Known gaps
 
-- Nested sequences: stage 1 (engine and parser) is done; only-main-runs and the "never called
-  from main" warning come with stage 2 (roadmap).
 - The version check is warn-only until the compatibility policy (~v1.0).
 - An `inputs` entry mapping accepts unknown keys: `_input_entry()` checks only `type` and the
   keys that type needs, so `{type: global, global_name: x, foo: 1}` loads and `foo` is ignored.

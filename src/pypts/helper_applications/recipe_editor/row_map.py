@@ -2,7 +2,7 @@
 From a step table row to the step to edit, and from a line of the YAML back.
 
 The table shows the recipe as loaded (`Recipe.to_summary()`), so its rows are not
-the steps an author wrote: an Indexed step is one row per parameter set, a
+the steps an author wrote: an indexed step (an `{indexed: [...]}` input) is one row per run, a
 Sequence step is followed by the rows of the sequence it calls. Each row's
 `StepSource.origin` (recipe/step_source.py) names the authored step it comes
 from; this module turns that into a `StepRef` the model can be edited through.

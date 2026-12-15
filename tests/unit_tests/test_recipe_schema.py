@@ -30,8 +30,6 @@ from pypts.recipe.recipe_schema import (
     UNNAMED_STEP_TYPES,
     WAIT_STEP_REFUSED_KEYS,
     HeaderSchema,
-    IndexedStepSchema,
-    ParameterSet,
     PythonModuleStepSchema,
     SequenceSchema,
     SequenceStepSchema,
@@ -64,17 +62,6 @@ def _module(**changes: Any) -> dict[str, Any]:
         "step_name": "x",
         "module": "m.py",
         "method_name": "f",
-    }
-    step.update(changes)
-    return step
-
-
-def _indexed(**changes: Any) -> dict[str, Any]:
-    step: dict[str, Any] = {
-        "steptype": "indexed",
-        "step_name": "Loop",
-        "template": _module(),
-        "parameter_sets": [{"inputs": {"a": 1}}],
     }
     step.update(changes)
     return step
@@ -279,7 +266,6 @@ _ONE_OF_EACH: dict[str, tuple[dict[str, Any], type[BaseModel]]] = {
     ),
     "wait": (_wait(), WaitStepSchema),
     "sequence": ({"steptype": "sequence", "sequence_name": "Other"}, SequenceStepSchema),
-    "indexed": (_indexed(), IndexedStepSchema),
 }
 
 
@@ -359,8 +345,7 @@ def test_a_numeric_step_name_is_read_as_text():
 
 
 def test_an_optional_step_field_written_bare_stays_unset():
-    """Unset, so model_dump(exclude_unset=True) leaves the default to the constructor
-    - and an Indexed wrapper's skip / continue_on_error still reaches its steps."""
+    """Unset, so model_dump(exclude_unset=True) leaves the default to the constructor."""
     step = _one_step(_wait(skip=None, continue_on_error=None, description=None, id=None))
     assert step.skip is False
     assert step.continue_on_error is True
@@ -469,7 +454,9 @@ def test_a_range_output_needs_both_bounds():
 
 def test_an_equals_output_written_bare_has_no_value():
     problems = _step_problems(_module(outputs={"r": {"type": "equals", "value": None}}))
-    assert [(loc[-1], msg) for loc, msg in problems] == [("value", "Field required")]
+    assert [msg for _, msg in problems] == [
+        "an equals entry needs 'value' (or 'indexed' on an indexed step)"
+    ]
 
 
 def test_an_output_must_be_a_mapping():
@@ -577,71 +564,6 @@ def test_a_sequence_step_must_name_a_sequence():
     assert [loc for loc, _ in problems] == [("steps", 0, "sequence", "sequence_name")]
 
 
-# -- Indexed steps ---------------------------------------------------------------
-
-
-def test_an_indexed_template_is_validated_as_its_own_steptype():
-    step = _one_step(_indexed())
-    assert isinstance(step.template, PythonModuleStepSchema)
-
-
-def test_an_indexed_template_may_leave_out_its_step_name():
-    """Every generated step is named after its parameters, never after the template."""
-    template = {"steptype": "wait", "wait_time": 1}
-    step = _one_step(_indexed(template=template))
-    assert isinstance(step.template, WaitStepSchema)
-    assert "step_name" not in template  # the recipe's own mapping is not touched
-
-
-def test_an_indexed_template_is_checked_as_the_step_it_becomes():
-    problems = _step_problems(_indexed(template={"steptype": "wait"}))
-    assert [loc for loc, _ in problems] == [
-        ("steps", 0, "indexed", "template", "wait", "wait_time")
-    ]
-
-
-@pytest.mark.parametrize("key", ["id", "inputs", "outputs"])
-def test_an_indexed_step_refuses_what_belongs_on_the_template(key):
-    problems = _step_problems(_indexed(**{key: {"a": 1}}))
-    assert len(problems) == 1
-    loc, message = problems[0]
-    assert loc == ("steps", 0, "indexed", key)
-    assert key in message
-
-
-@pytest.mark.parametrize(
-    "template, word",
-    [
-        ({"steptype": "sequence", "sequence_name": "Other"}, "Sequence"),
-        (_indexed(), "indexed"),
-        (_module(id="abc"), "id"),
-    ],
-)
-def test_an_indexed_template_cannot_be_a_group_or_carry_an_id(template, word):
-    problems = _step_problems(_indexed(template=template))
-    assert len(problems) == 1
-    loc, message = problems[0]
-    assert loc == ("steps", 0, "indexed", "template")
-    assert word in message
-
-
-@pytest.mark.parametrize("sets", [[], 5, [5], [{}], [{"inputs": {}}], [{"bogus": {"a": 1}}]])
-def test_bad_parameter_sets_are_refused(sets):
-    problems = _step_problems(_indexed(parameter_sets=sets))
-    assert problems
-    assert all(loc[:4] == ("steps", 0, "indexed", "parameter_sets") for loc, _ in problems)
-
-
-def test_a_parameter_set_may_carry_only_an_expectation():
-    assert _step_problems(_indexed(parameter_sets=[{"expect": {"r": 1}}])) == []
-
-
-def test_wrapper_and_template_problems_are_reported_together():
-    problems = _step_problems(_indexed(template={"steptype": "wait"}, parameter_sets=5))
-    fields = sorted(loc[-1] for loc, _ in problems)
-    assert fields == ["parameter_sets", "wait_time"]
-
-
 # -- the hand-off to the build pipeline ------------------------------------------
 
 
@@ -669,7 +591,7 @@ _TAG_FIELDS = ("steptype", "type")
 
 
 def _author_models() -> list[type[BaseModel]]:
-    models: list[type[BaseModel]] = [HeaderSchema, SequenceSchema, ParameterSet]
+    models: list[type[BaseModel]] = [HeaderSchema, SequenceSchema]
     models.extend(STEP_SCHEMAS.values())
     models.extend(OUTPUT_SCHEMAS.values())
     return models
@@ -727,3 +649,120 @@ def test_graph_is_a_common_step_key():
     assert STEP_COMMON_DEFAULTS["graph"] is None
     step = _one_step(_module(graph="sine"))
     assert step.graph == "sine"
+
+
+# -- indexed values ----------------------------------------------------------------
+
+def add_step(**overrides: Any) -> dict[str, Any]:
+    step = {
+        "steptype": "pythonmodule",
+        "step_name": "Add",
+        "module": "m.py",
+        "method_name": "add",
+        "inputs": {"a": {"indexed": [1, 2]}, "b": {"indexed": [3, 4]}},
+        "outputs": {"sum": {"type": "equals", "indexed": [4, 6]}},
+    }
+    step.update(overrides)
+    return step
+
+
+def test_indexed_inputs_and_outputs_are_accepted():
+    PythonModuleStepSchema.model_validate(add_step())
+
+
+def test_a_range_bound_may_be_indexed():
+    PythonModuleStepSchema.model_validate(
+        add_step(outputs={"v": {"type": "range", "min": {"indexed": [1, 2]}, "max": 5}})
+    )
+
+
+@pytest.mark.parametrize(
+    ("inputs", "words"),
+    [
+        ({"a": {"indexed": [1, 2]}, "b": {"indexed": [1]}}, "same length"),
+        ({"a": {"indexed": []}}, "empty"),
+        ({"a": {"indexed": 3}}, "list"),
+        ({"a": {"indexed": [1], "type": "global"}}, "indexed"),
+        ({"a": {"indexed": [{"x": 1}]}}, "mapping"),
+    ],
+)
+def test_bad_indexed_values_are_refused(inputs, words):
+    with pytest.raises(ValidationError) as error:
+        PythonModuleStepSchema.model_validate(add_step(inputs=inputs, outputs={}))
+    assert words in str(error.value)
+
+
+def test_an_equals_output_takes_value_or_indexed_not_both():
+    for entry in ({"type": "equals"}, {"type": "equals", "value": 1, "indexed": [1]}):
+        with pytest.raises(ValidationError):
+            PythonModuleStepSchema.model_validate(add_step(inputs={}, outputs={"x": entry}))
+
+
+def test_a_range_bound_mapping_must_be_indexed():
+    with pytest.raises(ValidationError) as error:
+        PythonModuleStepSchema.model_validate(
+            add_step(inputs={}, outputs={"v": {"type": "range", "min": {"a": 1}, "max": 2}})
+        )
+    assert "indexed" in str(error.value)
+
+
+def test_an_indexed_step_cannot_carry_an_id():
+    with pytest.raises(ValidationError) as error:
+        PythonModuleStepSchema.model_validate(add_step(id="00000000-0000-0000-0000-000000000001"))
+    assert "id" in str(error.value)
+
+
+def test_the_indexed_steptype_is_gone_and_says_what_replaced_it():
+    assert "indexed" not in STEP_SCHEMAS
+    assert "indexed" not in STEP_TYPE_REQUIRED
+    assert "{indexed: [...]}" in RENAMED_STEP_TYPES["indexed"]
+    assert "{indexed: [...]}" in RENAMED_STEP_TYPES["indexedstep"]
+
+
+# -- local inputs and sequence parameters -------------------------------------------
+
+def test_a_local_input_needs_its_name():
+    PythonModuleStepSchema.model_validate(
+        add_step(inputs={"slot": {"type": "local", "local_name": "slot"}}, outputs={})
+    )
+    with pytest.raises(ValidationError) as error:
+        PythonModuleStepSchema.model_validate(
+            add_step(inputs={"slot": {"type": "local"}}, outputs={})
+        )
+    assert "local_name" in str(error.value)
+
+
+def test_a_local_output_does_not_exist():
+    with pytest.raises(ValidationError):
+        PythonModuleStepSchema.model_validate(
+            add_step(inputs={}, outputs={"x": {"type": "local", "local_name": "x"}})
+        )
+
+
+def test_a_sequence_declares_its_parameters_by_name():
+    document = {
+        "sequence_name": "AIO_Tests",
+        "parameters": ["slot", "mode"],
+        "steps": [{"steptype": "wait", "step_name": "W", "wait_time": 0}],
+    }
+    assert SequenceSchema.model_validate(document).parameters == ["slot", "mode"]
+
+
+@pytest.mark.parametrize("parameters", [["slot", "slot"], [""], [3]])
+def test_bad_parameter_lists_are_refused(parameters):
+    document = {
+        "sequence_name": "S",
+        "parameters": parameters,
+        "steps": [{"steptype": "wait", "step_name": "W", "wait_time": 0}],
+    }
+    with pytest.raises(ValidationError):
+        SequenceSchema.model_validate(document)
+
+
+def test_a_sequence_call_may_carry_inputs():
+    call = {
+        "steptype": "sequence",
+        "sequence_name": "AIO_Tests",
+        "inputs": {"slot": {"indexed": [1, 2, 4]}, "mode": "fast"},
+    }
+    SequenceStepSchema.model_validate(call)

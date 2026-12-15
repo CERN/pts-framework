@@ -1108,9 +1108,11 @@ in step, and it survives `set_dark()`, which only rebuilds the Result column.
 
 **The sequence document as written**, from just after its `---` to just before the next —
 comments, key spelling and formatting are the author's. It used to be one step's *effective
-mapping*, re-rendered (lowercased keys, comments gone), because the rows an `Indexed` step
-expands into exist in no file. That problem is now solved by pointing, not rendering: every row
-an `Indexed` step produced highlights **the authored `Indexed` block** it came from.
+mapping*, re-rendered (lowercased keys, comments gone), because the rows an indexed step
+(`{indexed: [...]}` values, `step/step.md` §2.9) expands into exist in no file. That problem is
+now solved by pointing, not rendering: every row an indexed step produced highlights **the
+authored block** it came from. An indexed `Sequence` call gives, per position, its call row
+and the rows of the sequence it calls.
 
 **Which sequence:** the one the clicked step is in. A row inside a called sequence (a
 `Sequence` step's group) shows *that* sequence's document. **The call row itself shows the
@@ -1134,10 +1136,10 @@ indexes a tuple. It is the same shape as the LOG OUTPUT panel (§8), which reads
 disk rather than routing it through messages.
 
 **The ordering contract** is what makes indexing safe: `step_source` produces rows in the order
-`Sequence.to_summary()` emits them — steps, then teardown, an `Indexed` step once per parameter
-set, each `Sequence` step followed by the rows of the sequence it calls. `test_recipe.py` pins
+`Sequence.to_summary()` emits them — steps, then teardown, an indexed step once per position,
+each `Sequence` step followed by the rows of the sequence it calls. `test_recipe.py` pins
 the two together against `showcase_recipes/showcase_full.yml`, whose rows include many from
-Indexed steps and from called sequences, nested three deep.
+indexed steps and from called sequences, nested three deep.
 
 One limitation, accepted: the file is read **once, at load**. Editing the `.yml` afterwards
 makes the panel show the new file while the engine runs the old one.
@@ -1343,8 +1345,8 @@ gets folded away, the panel closes.
 - *Open recipe in text editor* — enabled whenever the table has rows; emits
   `open_recipe_requested`.
 - *Open Python file* — the row's `StepSource.python_file` (§12), its path as the tooltip;
-  enabled only when that is non-empty (a PythonModule row, an Indexed row whose template is
-  one), greyed out otherwise; emits `open_python_file_requested(path)`.
+  enabled only when that is non-empty (a PythonModule row, generated from an indexed step or
+  not), greyed out otherwise; emits `open_python_file_requested(path)`.
 
 The table only asks; `gui.py` connects both signals to `open_recipe_in_editor()` (the
 `_loaded_recipe_path`) and `open_python_file(path)`. Both are `@catch_and_report_errors()`,

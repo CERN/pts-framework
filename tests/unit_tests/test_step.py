@@ -31,6 +31,7 @@ from pypts.messages.run_events import (
     StepStarted,
     UserPathRequest,
 )
+from pypts.recipe.recipe import Sequence
 from pypts.step.python_module_step import (
     PythonModuleStep,
     find_module_file,
@@ -143,20 +144,10 @@ def test_unknown_steptype_raises_a_clear_error_listing_available_types():
 
 def test_the_rules_and_the_registry_agree_on_the_steptypes():
     """recipe_schema.py is the one source for what each type requires; the registry is
-    the one source for what *runs*. They must name the same types, except the
-    ones the parser expands away before anything is built."""
-    from pypts.recipe.recipe_schema import EXPANDED_STEP_TYPES, STEP_TYPE_REQUIRED
+    the one source for what *runs*. They must name the same types."""
+    from pypts.recipe.recipe_schema import STEP_TYPE_REQUIRED
 
-    assert set(STEP_TYPE_REQUIRED) - set(EXPANDED_STEP_TYPES) == set(STEP_TYPES)
-
-
-def test_an_expanded_steptype_never_reaches_the_registry():
-    """An Indexed step is gone by build time: it becomes N ordinary steps, and
-    nothing downstream may be able to build one."""
-    from pypts.recipe.recipe_schema import EXPANDED_STEP_TYPES
-
-    for steptype in EXPANDED_STEP_TYPES:
-        assert steptype not in STEP_TYPES
+    assert set(STEP_TYPE_REQUIRED) == set(STEP_TYPES)
 
 
 # --------------------------------------------------------------------------
@@ -1239,7 +1230,7 @@ def test_a_description_on_the_call_wins_over_the_sequences():
     assert step.description == "Before cal."
 
 
-@pytest.mark.parametrize("key", ["step_name", "inputs", "outputs", "id"])
+@pytest.mark.parametrize("key", ["outputs", "id"])
 def test_a_sequence_step_refuses_the_keys_a_call_cannot_carry(key):
     with pytest.raises(TypeError):
         SequenceStep(sequence_name="G", sequence=FakeSequence(name="G"), **{key: "x"})
@@ -1759,127 +1750,141 @@ def test_action_type_is_not_a_key_at_all():
 
 
 # --------------------------------------------------------------------------
-# The indexed step - expanded at load time, one ordinary step per set
+# Indexed values - one authored step, one ordinary step per position
 # --------------------------------------------------------------------------
 
 
-def an_indexed_step(**overrides):
-    """The shape pythonmodulestep_demo.yml uses, as the parser hands it over."""
-    step_data = {
-        "steptype": "indexed",
+def an_indexed_add() -> dict:
+    return {
+        "steptype": "pythonmodule",
         "step_name": "Add numbers",
-        "description": "Ten additions.",
-        "template": {
-            "steptype": "PythonModule",
-            "module": "example_tests.py",
-            "method_name": "add",
-        },
-        "parameter_sets": [
-            {"inputs": {"a": 1, "b": 1}, "expect": {"sum": 2}},
-            {"inputs": {"a": 2, "b": 3}, "expect": {"sum": 5}},
-        ],
+        "module": "example_tests.py",
+        "method_name": "add",
+        "inputs": {"a": {"indexed": [2, 2, 4]}, "b": {"indexed": [4, 6, 6]}, "mode": "fast"},
+        "outputs": {"sum": {"type": "equals", "indexed": [6, 8, 10]}},
     }
-    step_data.update(overrides)
-    return step_data
 
 
-def test_an_indexed_step_becomes_one_ordinary_step_per_set():
-    """The whole point: N sets in, N plain step mappings out."""
+def test_an_indexed_step_becomes_one_ordinary_step_per_position():
     from pypts.step.indexed_step import expand_indexed_step
 
-    expanded = expand_indexed_step(an_indexed_step())
+    expanded = expand_indexed_step(an_indexed_add())
 
-    assert len(expanded) == 2
-    for generated in expanded:
-        assert generated["steptype"] == "PythonModule"
-        assert generated["method_name"] == "add"
-        # Nothing of the indexed step itself survives into what runs.
-        assert "template" not in generated
-        assert "parameter_sets" not in generated
+    assert [step["step_name"] for step in expanded] == [
+        "Add numbers [a=2, b=4]",
+        "Add numbers [a=2, b=6]",
+        "Add numbers [a=4, b=6]",
+    ]
+    assert [step["inputs"] for step in expanded] == [
+        {"a": 2, "b": 4, "mode": "fast"},
+        {"a": 2, "b": 6, "mode": "fast"},
+        {"a": 4, "b": 6, "mode": "fast"},
+    ]
+    assert [step["outputs"]["sum"] for step in expanded] == [
+        {"type": "equals", "value": 6},
+        {"type": "equals", "value": 8},
+        {"type": "equals", "value": 10},
+    ]
 
 
-def test_a_set_parameterizes_the_inputs_and_the_expected_outputs():
-    """Both halves: `inputs` are direct values, `expect` are equals checks."""
+def test_expansion_leaves_the_authored_mapping_untouched():
     from pypts.step.indexed_step import expand_indexed_step
 
-    first, second = expand_indexed_step(an_indexed_step())
+    step = an_indexed_add()
+    expand_indexed_step(step)
 
-    # A set's inputs are direct values, and a direct value is written as
-    # itself - the generated step reads as a hand-written one would.
-    assert first["inputs"] == {"a": 1, "b": 1}
-    assert first["outputs"] == {"sum": {"type": "equals", "value": 2}}
-    assert second["outputs"] == {"sum": {"type": "equals", "value": 5}}
+    assert step == an_indexed_add()
 
 
-def test_generated_steps_are_named_after_their_parameters():
-    """A failed row has to explain itself without opening the recipe."""
+def test_a_range_bound_may_be_indexed():
     from pypts.step.indexed_step import expand_indexed_step
 
-    names = [generated["step_name"] for generated in expand_indexed_step(an_indexed_step())]
+    step = {
+        "steptype": "pythonmodule",
+        "step_name": "Measure",
+        "module": "m.py",
+        "method_name": "measure",
+        "inputs": {"channel": {"indexed": [1, 2]}},
+        "outputs": {"v": {"type": "range", "min": {"indexed": [4.9, 11.9]}, "max": 12.1}},
+    }
 
-    assert names == ["Add numbers [a=1, b=1]", "Add numbers [a=2, b=3]"]
+    expanded = expand_indexed_step(step)
+
+    assert [s["outputs"]["v"] for s in expanded] == [
+        {"type": "range", "min": 4.9, "max": 12.1},
+        {"type": "range", "min": 11.9, "max": 12.1},
+    ]
 
 
-def test_a_set_without_inputs_falls_back_to_its_position():
-    """A set that varies only the expectation has no parameters to show."""
+def test_only_indexed_outputs_name_the_rows_by_position():
     from pypts.step.indexed_step import expand_indexed_step
 
-    step_data = an_indexed_step(
-        template={"steptype": "PythonModule", "module": "m.py", "method_name": "f"},
-        parameter_sets=[{"expect": {"out": 1}}, {"expect": {"out": 2}}],
-    )
+    step = {
+        "steptype": "pythonmodule",
+        "step_name": "Read",
+        "module": "m.py",
+        "method_name": "read",
+        "outputs": {"x": {"type": "equals", "indexed": [1, 2]}},
+    }
 
-    names = [generated["step_name"] for generated in expand_indexed_step(step_data)]
-
-    assert names == ["Add numbers 1/2", "Add numbers 2/2"]
+    assert [s["step_name"] for s in expand_indexed_step(step)] == ["Read 1/2", "Read 2/2"]
 
 
-def test_a_set_is_merged_over_what_the_template_shares():
-    """The template holds what every case shares; a set says what differs."""
+def test_a_sequence_call_is_named_after_its_sequence():
     from pypts.step.indexed_step import expand_indexed_step
 
-    step_data = an_indexed_step(
-        template={
-            "steptype": "PythonModule",
-            "module": "example_tests.py",
-            "method_name": "add",
-            "inputs": {
-                "a": 999,
-                "shared": {"type": "global", "global_name": "rig"},
-            },
-        },
-        parameter_sets=[{"inputs": {"a": 1}, "expect": {"sum": 2}}],
-    )
+    call = {
+        "steptype": "sequence",
+        "sequence_name": "AIO_Tests",
+        "inputs": {"slot": {"indexed": [1, 2, 4]}},
+    }
 
-    generated = expand_indexed_step(step_data)[0]
+    expanded = expand_indexed_step(call)
 
-    # The set wins where they collide, the template survives where they do not.
-    assert generated["inputs"]["a"] == 1
-    assert generated["inputs"]["shared"] == {"type": "global", "global_name": "rig"}
+    assert [s["step_name"] for s in expanded] == [
+        "AIO_Tests [slot=1]",
+        "AIO_Tests [slot=2]",
+        "AIO_Tests [slot=4]",
+    ]
+    assert [s["inputs"] for s in expanded] == [{"slot": 1}, {"slot": 2}, {"slot": 4}]
 
 
-def test_the_group_description_is_inherited_when_the_template_has_none():
+def test_the_step_s_own_fields_reach_every_row():
     from pypts.step.indexed_step import expand_indexed_step
 
-    generated = expand_indexed_step(an_indexed_step())[0]
+    step = an_indexed_add()
+    step["skip"] = True
+    step["continue_on_error"] = False
+    step["description"] = "Three additions"
 
-    assert generated["description"] == "Ten additions."
-
-
-def test_skipping_an_indexed_step_skips_every_generated_step():
-    from pypts.step.indexed_step import expand_indexed_step
-
-    expanded = expand_indexed_step(an_indexed_step(skip=True))
-
-    assert [generated["skip"] for generated in expanded] == [True, True]
+    for generated in expand_indexed_step(step):
+        assert generated["skip"] is True
+        assert generated["continue_on_error"] is False
+        assert generated["description"] == "Three additions"
 
 
-def test_expanding_a_broken_indexed_step_raises_rather_than_guessing():
-    """The schema validates first; this is the guard for a caller that did not."""
+def test_a_plain_step_is_not_indexed():
+    from pypts.step.indexed_step import is_indexed_step
+
+    assert is_indexed_step(an_indexed_add())
+    assert not is_indexed_step({"steptype": "wait", "step_name": "W", "wait_time": 1})
+    # A list written as itself is one argument, not an indexed value.
+    assert not is_indexed_step({"steptype": "pythonmodule", "inputs": {"a": [1, 2]}})
+    assert not is_indexed_step("not a mapping")
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"a": {"indexed": [1, 2]}, "b": {"indexed": [1]}},
+        {"a": {"indexed": []}},
+    ],
+)
+def test_expanding_unequal_or_empty_lists_raises_rather_than_guessing(inputs):
     from pypts.step.indexed_step import expand_indexed_step
 
     with pytest.raises(ValueError):
-        expand_indexed_step(an_indexed_step(parameter_sets=[]))
+        expand_indexed_step({"steptype": "pythonmodule", "step_name": "X", "inputs": inputs})
 
 
 # --------------------------------------------------------------------------
@@ -2503,3 +2508,156 @@ def test_no_left_out_steps_changes_nothing():
     )
     assert ran == ["one", "two"]
     assert all(r.result is ResultType.DONE for r in results)
+
+
+# --------------------------------------------------------------------------
+# Parameters - a called sequence's read-only values
+# --------------------------------------------------------------------------
+
+
+def test_a_parameter_is_read_from_the_innermost_call():
+    runtime = Runtime()
+    with runtime.with_parameters({"slot": 1}):
+        assert runtime.get_parameter("slot") == 1
+        with runtime.with_parameters({"slot": 2}):
+            assert runtime.get_parameter("slot") == 2
+        assert runtime.get_parameter("slot") == 1
+    assert runtime.parameter_stack == []
+
+
+def test_a_parameter_with_no_value_says_so():
+    with pytest.raises(ValueError) as error:
+        Runtime().get_parameter("slot")
+    assert "slot" in str(error.value)
+
+
+def test_a_local_input_reads_the_parameter():
+    step = WaitStep(
+        step_name="W", wait_time=0, inputs={"slot": {"type": "local", "local_name": "slot"}}
+    )
+    runtime = Runtime()
+    with runtime.with_parameters({"slot": 4}):
+        assert step.process_inputs(runtime) == {"slot": 4}
+
+
+def test_a_sequence_call_hands_its_inputs_to_the_sequence_it_runs():
+    """The call's inputs resolve in the caller, then become the called
+    sequence's parameters for exactly as long as it runs."""
+    seen = []
+
+    class Probe(Step):
+        def _step(self, runtime, step_input):
+            seen.append(step_input["slot"])
+            return None
+
+    probe = Probe(step_name="Probe", inputs={"slot": {"type": "local", "local_name": "slot"}})
+    group = Sequence(name="Group", description="", steps=[probe], teardown_steps=[])
+    call = SequenceStep(
+        sequence_name="Group",
+        sequence=group,
+        step_name="Group [slot=2]",
+        inputs={"slot": {"type": "global", "global_name": "which"}},
+    )
+    runtime = Runtime(globals={"which": 2})
+
+    result = call.run(runtime)
+
+    assert seen == [2]
+    assert call.name == "Group [slot=2]"
+    assert result.result is ResultType.DONE
+    assert runtime.parameter_stack == []
+
+
+def test_a_parameter_never_passed_is_an_error_on_the_step_that_reads_it():
+    """A sequence with parameters started on its own still runs; the step
+    reading the missing value ends in ERROR."""
+    step = WaitStep(
+        step_name="W", wait_time=0, inputs={"slot": {"type": "local", "local_name": "slot"}}
+    )
+
+    result = step.run(Runtime())
+
+    assert result.result is ResultType.ERROR
+
+
+def _rows(events):
+    """(event kind, step name, result) for every StepStarted/StepFinished, in order."""
+    rows = []
+    for event in events:
+        if isinstance(event, StepStarted):
+            rows.append(("started", event.step_name, None))
+        elif isinstance(event, StepFinished):
+            rows.append(("finished", event.outcome.step_name, event.outcome.result))
+    return rows
+
+
+def test_a_call_whose_inputs_do_not_resolve_settles_every_row_inside_it():
+    """A sequence `Board` with `parameters: [slot]`, started on its own, calls
+    `Slot` with its own `slot` - which nothing supplied - and a `skip: true`
+    call reads a global no step ever set. Both calls are ERROR; every row
+    inside them, steps and teardown, is settled SKIP, and none of them runs -
+    nothing in the called sequence was set up."""
+    ran = []
+    slot_call = group(
+        "Slot",
+        steps=[Notes(ran, step_name="measure")],
+        teardown_steps=[Notes(ran, step_name="slot cleanup")],
+        inputs={"slot": {"type": "local", "local_name": "slot"}},
+    )
+    skipped_call = group(
+        "Spare",
+        steps=[Notes(ran, step_name="spare measure")],
+        teardown_steps=[Notes(ran, step_name="spare cleanup")],
+        inputs={"slot": {"type": "global", "global_name": "nope"}},
+        skip=True,
+    )
+    board = FakeSequence(name="Board", steps=[slot_call, skipped_call])
+    events = []
+
+    _result, results = run_sequence(Runtime(emit=events.append), board)
+
+    assert ran == []
+    assert [r.result for r in results] == [ResultType.ERROR, ResultType.ERROR]
+    assert "slot" in results[0].error_summary
+    assert "nope" in results[1].error_summary
+    for call_result in results:
+        assert [r.result for r in call_result.subresults] == [ResultType.SKIP, ResultType.SKIP]
+        for inner in call_result.subresults:
+            assert "could not be resolved" in inner.error_info
+    assert _rows(events) == [
+        ("started", "Slot", None),
+        ("started", "measure", None),
+        ("finished", "measure", ResultType.SKIP),
+        ("started", "slot cleanup", None),
+        ("finished", "slot cleanup", ResultType.SKIP),
+        ("finished", "Slot", ResultType.ERROR),
+        ("started", "Spare", None),
+        ("started", "spare measure", None),
+        ("finished", "spare measure", ResultType.SKIP),
+        ("started", "spare cleanup", None),
+        ("finished", "spare cleanup", ResultType.SKIP),
+        ("finished", "Spare", ResultType.ERROR),
+    ]
+    executed = [e.outcome.step_name for e in events if isinstance(e, StepExecuted)]
+    assert executed == [
+        "measure", "slot cleanup", "Slot", "spare measure", "spare cleanup", "Spare"
+    ]
+
+
+def test_a_second_run_of_a_call_does_not_carry_the_first_runs_results():
+    """The same Recipe objects run twice: the second run's call row holds only
+    what the second run produced, even when its inputs fail to resolve."""
+    call = group(
+        "Slot",
+        steps=[ReturnsDict(step_name="measure", payload={})],
+        inputs={"slot": {"type": "global", "global_name": "which"}},
+    )
+
+    first = call.run(Runtime(globals={"which": 1}))
+    assert [r.result for r in first.subresults] == [ResultType.DONE]
+
+    second = call.run(Runtime())
+
+    assert second.result is ResultType.ERROR
+    assert [r.result for r in second.subresults] == [ResultType.SKIP]
+    assert all(r is not first.subresults[0] for r in second.subresults)

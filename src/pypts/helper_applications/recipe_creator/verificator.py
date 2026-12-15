@@ -37,14 +37,12 @@ from pypts.recipe import recipe_parser
 from pypts.recipe.recipe import Recipe, RecipeError
 from pypts.recipe.recipe_parser import SchemaProblem
 from pypts.recipe.recipe_schema import (
-    INDEXED_STEP_REFUSED_KEYS,
     OUTPUT_SCHEMAS,
     RENAMED_STEP_TYPES,
     SEQUENCE_STEP_REFUSED_KEYS,
     STEP_SCHEMAS,
     WAIT_STEP_REFUSED_KEYS,
     HeaderSchema,
-    IndexedStepSchema,
     SequenceSchema,
 )
 
@@ -409,7 +407,7 @@ def _check_full_load(content: str, ctx: _Context) -> Recipe | None:
             hint=(
                 "Every field is valid, but the framework refused the recipe while "
                 "building it. The message names the sequence and the step, counted "
-                "from 1 with every Indexed step already expanded."
+                "from 1 with every indexed step already expanded."
             ),
         )
         return None
@@ -534,14 +532,6 @@ def _step_hint(problem: SchemaProblem, step: Any, rest: tuple[int | str, ...]) -
     """The hint for a problem inside one step; `rest` is the path within the step."""
     steptype = _steptype(step)
 
-    # A problem inside an Indexed step's template is a problem of the step it becomes.
-    if steptype == "indexed" and rest and rest[0] == "template":
-        if len(rest) == 1:
-            return _template_hint(problem, step.get("template"))
-        step = step.get("template")
-        steptype = _steptype(step)
-        rest = rest[1:]
-
     if not rest:
         if problem.kind == "union_tag_invalid":
             return _unknown_steptype_hint(steptype)
@@ -562,15 +552,10 @@ def _step_hint(problem: SchemaProblem, step: Any, rest: tuple[int | str, ...]) -
     if field in ("inputs", "outputs") and len(rest) >= 2:
         return _entry_hint(problem, step, model, field, rest[1], rest[2:])
     # A refused key's reason is already the message; say what the step does take.
-    if steptype == "indexed" and field in INDEXED_STEP_REFUSED_KEYS:
-        return _valid_keys_hint(steptype)
     if steptype == "sequence" and field in SEQUENCE_STEP_REFUSED_KEYS:
         return _valid_keys_hint(steptype)
     if steptype == "wait" and field in WAIT_STEP_REFUSED_KEYS:
         return _valid_keys_hint(steptype)
-    # Inside a parameter set, 'Extra inputs' is about the set, not the step.
-    if steptype == "indexed" and field == "parameter_sets":
-        return _field_help(model, field)
     if problem.kind == "extra_forbidden":
         return _valid_keys_hint(steptype)
     if problem.kind == "string_type":
@@ -609,13 +594,6 @@ def _entry_hint(
         if info is not None and info.description:
             return f"{info.description}\nExample:  {_output_example(output_model, entry_name)}"
     return _output_no_type_hint(entry_name)
-
-
-def _template_hint(problem: SchemaProblem, template: Any) -> str:
-    """A problem with an Indexed step's `template` as a whole."""
-    if problem.kind == "union_tag_invalid":
-        return _unknown_steptype_hint(_steptype(template))
-    return _field_help(IndexedStepSchema, "template")
 
 
 def _unknown_steptype_hint(steptype: str) -> str:

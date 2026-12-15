@@ -13,6 +13,9 @@ from pypts.helper_applications.recipe_editor.schema_form import (
     YAML_BOX,
     SchemaForm,
     field_kind,
+    input_entry,
+    input_kind,
+    input_text,
     read_value,
     value_text,
 )
@@ -20,7 +23,6 @@ from pypts.recipe.recipe_schema import (
     OUTPUT_SCHEMAS,
     STEP_SCHEMAS,
     HeaderSchema,
-    ParameterSet,
     SequenceSchema,
     output_types_for,
 )
@@ -46,17 +48,15 @@ steps:
       channel: {type: global, global_name: port}
     outputs:
       result: {type: range, min: 4.9, max: 5.1}
-  - steptype: Indexed
+  - steptype: PythonModule
     step_name: Add
-    template:
-      steptype: PythonModule
-      module: my_tests.py
-      method_name: add
-      outputs:
-        sum: {type: passfail}
-    parameter_sets:
-      - inputs: {a: 1, b: 2}
-        expect: {sum: 3}
+    module: my_tests.py
+    method_name: add
+    inputs:
+      a: {indexed: [1, 2]}
+      b: 2
+    outputs:
+      sum: {type: equals, indexed: [3, 4]}
 """
 
 _ALL_MODELS = [
@@ -64,7 +64,6 @@ _ALL_MODELS = [
     *OUTPUT_SCHEMAS.values(),
     HeaderSchema,
     SequenceSchema,
-    ParameterSet,
 ]
 
 
@@ -113,9 +112,8 @@ def test_every_field_gets_a_widget_of_its_own(model_cls):
 
 
 def test_refused_keys_and_tags_are_not_fields():
-    sequence_step = STEP_SCHEMAS["sequence"]
-    assert field_kind(sequence_step, "inputs", sequence_step.model_fields["inputs"]) == SKIP
     wait = STEP_SCHEMAS["wait"]
+    assert field_kind(wait, "inputs", wait.model_fields["inputs"]) == SKIP
     assert field_kind(wait, "steptype", wait.model_fields["steptype"]) == SKIP
     assert field_kind(SequenceSchema, "steps", SequenceSchema.model_fields["steps"]) == SKIP
 
@@ -302,21 +300,91 @@ def test_adding_an_output_rebuilds_the_form_with_it(model, form):
     assert "Outputs (2)" in titles
 
 
-def test_the_template_is_a_nested_form(form):
+def test_editing_one_input_leaves_an_indexed_input_alone(model, form):
     form.show_step(_ref(2), 0)
-    field = _field(form, "template", "method_name")
-    assert field.editor.text() == "add"
+    field = _field(form, "inputs")
+    edits = field.editor.findChildren(QLineEdit)
+    # rows: name, value for each input; the second row is "b".
+    edits[3].setText("7")
+    edits[3].editingFinished.emit()
+    inputs = schema_form.plain(model.steps(0)[2]["inputs"])
+    assert inputs == {"a": {"indexed": [1, 2]}, "b": 7}
 
 
-def test_parameter_sets_are_a_table_of_inputs_and_expectations(model, form):
+def test_a_local_input_keeps_its_kind(qapp):
+    recipe = RecipeModel()
+    recipe.load_yaml(
+        """name: L
+version: "1.0"
+---
+sequence_name: Main
+parameters: [slot]
+steps:
+  - steptype: PythonModule
+    step_name: S
+    module: m.py
+    method_name: f
+    inputs:
+      a: {type: local, local_name: slot}
+"""
+    )
+    widget = SchemaForm(recipe)
+    widget.show_step(_ref(0), 0)
+    edits = _field(widget, "inputs").editor.findChildren(QLineEdit)
+    edits[0].editingFinished.emit()
+    assert schema_form.plain(recipe.steps(0)[0]["inputs"]["a"]) == {
+        "type": "local",
+        "local_name": "slot",
+    }
+    widget.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("entry", "kind", "text"),
+    [
+        (2, "value", "2"),
+        ({"type": "global", "global_name": "v"}, "global", "v"),
+        ({"type": "local", "local_name": "slot"}, "local", "slot"),
+        ({"indexed": [1, 2, 4]}, "indexed", "[1, 2, 4]"),
+    ],
+)
+def test_every_input_form_round_trips(entry, kind, text):
+    assert input_kind(entry) == kind
+    assert input_text(entry) == text
+    assert input_entry(kind, text) == entry
+
+
+@pytest.mark.parametrize(
+    ("entry", "kind", "text"),
+    [
+        ({"Indexed": [1, 2, 4]}, "indexed", "[1, 2, 4]"),
+        ({"INDEXED": [3]}, "indexed", "[3]"),
+        ({"type": "Local", "local_name": "slot"}, "local", "slot"),
+        ({"Type": "LOCAL", "Local_Name": "slot"}, "local", "slot"),
+        ({"type": "Global", "global_name": "v"}, "global", "v"),
+        ({"TYPE": "global", "GLOBAL_NAME": "v"}, "global", "v"),
+    ],
+)
+def test_a_case_variant_input_is_read_as_the_parser_reads_it(entry, kind, text):
+    """The parser lowercases keys and `type`, so these are valid; the editor
+    shows their kind and value instead of an empty global."""
+    assert input_kind(entry) == kind
+    assert input_text(entry) == text
+
+
+def test_an_equals_output_shows_its_indexed_list(form):
     form.show_step(_ref(2), 0)
-    table = _field(form, "parameter_sets").editor
-    headers = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
-    assert headers == ["in: a", "in: b", "expect: sum"]
-    table.item(0, 2).setText("4")
-    assert schema_form.plain(model.steps(0)[2]["parameter_sets"]) == [
-        {"inputs": {"a": 1, "b": 2}, "expect": {"sum": 4}}
-    ]
+    edits = _field(form, "outputs").editor.findChildren(QLineEdit)
+    indexed_edit = next(e for e in edits if e.placeholderText() == "indexed")
+    assert indexed_edit.text() == "[3, 4]"
+
+
+def test_the_sequence_fields_have_their_editors():
+    parameters = SequenceSchema.model_fields["parameters"]
+    assert field_kind(SequenceSchema, "parameters", parameters) == schema_form.NAME_LIST
+    sequence_step = STEP_SCHEMAS["sequence"]
+    inputs = sequence_step.model_fields["inputs"]
+    assert field_kind(sequence_step, "inputs", inputs) == INPUTS
 
 
 # -- header and sequence ----------------------------------------------------------------

@@ -450,9 +450,11 @@ class Step:
         Resolve `inputs` into the dict of values _step() receives.
 
         An entry that is not a mapping **is** the value: `a: 2`. That is the
-        spelling for a literal, which is what most arguments are. The only
-        other place a value can come from is `global`, the run's one variable
-        scope, and a mapping is how an entry says so.
+        spelling for a literal, which is what most arguments are. The other
+        places a value can come from are `global`, the run's one variable
+        scope, and `local`, which reads a parameter of the sequence the step
+        is in - what the Sequence step calling it supplied
+        (Runtime.get_parameter()). A mapping is how an entry says so.
 
         There is no type coercion anywhere: '45' stays a string, 45 an int.
         """
@@ -465,6 +467,8 @@ class Step:
             match input_type:
                 case "global":
                     resolved[input_name] = runtime.get_global(input_config["global_name"])
+                case "local":
+                    resolved[input_name] = runtime.get_parameter(input_config["local_name"])
                 case _:
                     # The old code left the raw config dict in place. A typo'd
                     # type must be an ERROR on this step, not a weird argument.

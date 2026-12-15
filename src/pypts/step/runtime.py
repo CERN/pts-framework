@@ -24,11 +24,12 @@ number, pypts version, ...). None of that came along:
 - The reporting metadata returns with the Report port (roadmap Phase 1
   step 4), stamped where it is known rather than carried everywhere.
 
-What is left is exactly what steps communicate through: `globals`, one flat
-dict for the whole run. It is the only scope. A per-sequence `locals` frame
-existed and was dropped (2026-09-02): it was global in reach and merely
-shorter-lived, which is a distinction a recipe author had to think about for
-no gain. Anything narrower than the run is a step's own `inputs`/`outputs`.
+What steps communicate through is `globals`, one flat dict for the whole run:
+the only *writable* scope. A called sequence's `parameters` are the other
+thing, read-only values its Sequence call supplies, held in `parameter_stack`
+for as long as that sequence runs (reinstated 2026-12-15 as read-only; the old
+`locals` frame was writable and is still gone). Anything narrower than that is
+a step's own `inputs`/`outputs`.
 
 Beside the seams, four plain attributes say where the step lists are running,
 because a sequence may call another (step/sequence_step.py): `group_path` and
@@ -76,7 +77,10 @@ def _nothing_to_drop() -> None:
 
 
 class Runtime:
-    """One variable scope, the five seams to the Sequencer, and where the step lists run."""
+    """
+    The run's globals, the parameters of the running calls, the five seams,
+    and where the step lists run.
+    """
 
     def __init__(
         self,
@@ -146,6 +150,11 @@ class Runtime:
         #: included - with no events and no result, and the list carries on.
         #: Empty for every run that is not an engineering-mode one.
         self.excluded_step_ids = excluded_step_ids
+        #: The parameters of the sequences being run, innermost last: one dict
+        #: per Sequence call, pushed by with_parameters() for exactly as long as
+        #: the called sequence runs. Read-only to the steps - a `local` input
+        #: reads the top one; nothing writes it.
+        self.parameter_stack: list[dict[str, Any]] = []
 
     # --- globals: one flat dict for the whole run -----------------------------
 
@@ -154,6 +163,33 @@ class Runtime:
 
     def set_global(self, name: str, value: Any) -> None:
         self.globals[name] = value
+
+    # --- parameters: what the running sequence was called with ----------------
+
+    def get_parameter(self, name: str) -> Any:
+        """
+        The value the running sequence was called with for `name`.
+
+        Raises:
+            ValueError: the running sequence has no value for it - it was
+                started on its own, not called, so nothing supplied one.
+        """
+        if not self.parameter_stack or name not in self.parameter_stack[-1]:
+            raise ValueError(
+                f"the parameter '{name}' has no value: the sequence was not called with "
+                f"it (a sequence with parameters gets them from the Sequence step that "
+                f"calls it)"
+            )
+        return self.parameter_stack[-1][name]
+
+    @contextmanager
+    def with_parameters(self, values: dict[str, Any]) -> Iterator[None]:
+        """Run the block with `values` as the running sequence's parameters."""
+        self.parameter_stack.append(dict(values))
+        try:
+            yield
+        finally:
+            self.parameter_stack.pop()
 
     # --- nesting ----------------------------------------------------------------
 

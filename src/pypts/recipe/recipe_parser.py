@@ -20,11 +20,12 @@ This module owns the whole loading pipeline, in order:
     whole-file checks          duplicate sequence names, at least one sequence,
                                main_sequence exists
     build                      Recipe -> Sequences -> Steps (via the step registry);
-                               each sequence's Indexed steps expand as it is built,
-                               one ordinary step mapping per parameter set
-                               (pypts.step.indexed_step), and a Sequence step gets
-                               a fresh copy of the sequence it calls, built the
-                               same way
+                               each sequence's indexed steps expand as it is built,
+                               one ordinary step mapping per position of their
+                               `{indexed: [...]}` lists (pypts.step.indexed_step), and
+                               a Sequence step gets a fresh copy of the sequence it
+                               calls, built the same way, after its `inputs` are
+                               checked against the called sequence's `parameters`
 
 recipe.py holds the data classes this returns, plus the `Recipe.from_file` /
 `Recipe.from_yaml_text` facades that delegate here - callers may use either
@@ -238,8 +239,7 @@ def parse_recipe(text: str, file_name: str = "", check_version: bool = True) -> 
         raise RecipeError(f"Recipe '{file_name}' is invalid: {listed}")
 
     # The header with every default filled in. A sequence keeps only what the
-    # recipe wrote - the step constructors own their defaults, and an Indexed
-    # step must still see that its wrapper said nothing about `skip`.
+    # recipe wrote - the step constructors own their defaults.
     header = header_schema.model_dump()
     sequence_documents = []
     for sequence_schema in sequence_schemas:
@@ -275,8 +275,8 @@ def parse_recipe(text: str, file_name: str = "", check_version: bool = True) -> 
         )
     main_sequence = str(main_document["sequence_name"])
 
-    # Every document is built, each as the root of its own call tree. Only
-    # main will be runnable (stage 2); until then the others stay selectable.
+    # Every document is built, each as the root of its own call tree, so any
+    # sequence can be started.
     sequences: dict[str, Sequence] = {}
     for document in sequence_documents:
         sequence = _build_sequence(document, documents, main_sequence, ())
@@ -385,7 +385,7 @@ def _describe_problem(
         location.append(str(context_values["discriminator"]).strip("'"))
         message = "Field required"
     elif kind == "model_type":
-        # "...or instance of ParameterSet" names a Python class, not a recipe word.
+        # "...or instance of <ModelName>" names a Python class, not a recipe word.
         message = "Input should be a valid dictionary"
     elif kind == "extra_forbidden" and len(location) == 1 and location[0] in removed_keys:
         message = removed_keys[str(location[0])]
@@ -607,33 +607,6 @@ def _normalize_step(step_data: Any) -> Any:
             step_data[mapping_name] = {
                 entry_name: _normalize_entry(config) for entry_name, config in mapping.items()
             }
-    if indexed_step.is_indexed_step(step_data):
-        step_data = _normalize_indexed_step(step_data)
-    return step_data
-
-
-def _normalize_indexed_step(step_data: dict[str, Any]) -> dict[str, Any]:
-    """
-    The two keys only an Indexed step has.
-
-    The template is an ordinary step mapping, so it is normalized as one. In a
-    parameter set only `inputs` and `expect` are the recipe's own language -
-    what is inside them are argument and output names, which keep their case
-    exactly as mapping entry names do.
-    """
-    template = step_data.get(indexed_step.TEMPLATE_KEY)
-    if isinstance(template, dict):
-        step_data[indexed_step.TEMPLATE_KEY] = _normalize_step(template)
-
-    sets = step_data.get(indexed_step.SETS_KEY)
-    if isinstance(sets, list):
-        normalized_sets = []
-        for one_set in sets:
-            if isinstance(one_set, dict):
-                normalized_sets.append(_lowercase_keys(one_set))
-            else:
-                normalized_sets.append(one_set)
-        step_data[indexed_step.SETS_KEY] = normalized_sets
     return step_data
 
 
@@ -644,6 +617,10 @@ def _normalize_entry(config: Any) -> Any:
     config = _lowercase_keys(config)
     if isinstance(config.get("type"), str):
         config["type"] = config["type"].lower()
+    # A range bound may be {indexed: [...]}; `indexed` is the recipe's own word.
+    for bound in ("min", "max"):
+        if isinstance(config.get(bound), dict):
+            config[bound] = _lowercase_keys(config[bound])
     return config
 
 
@@ -692,9 +669,12 @@ def _build_sequence(
     document = apply_defaults(document, SEQUENCE_DEFAULTS)
     name = document["sequence_name"]
     chain = (*calling, str(name))
-    steps = _build_steps(name, list(document["steps"]), documents, main_sequence, chain)
+    parameters = tuple(str(parameter) for parameter in document["parameters"])
+    steps = _build_steps(
+        name, list(document["steps"]), documents, main_sequence, chain, parameters
+    )
     teardown_steps = _build_steps(
-        name, list(document["teardown_steps"]), documents, main_sequence, chain
+        name, list(document["teardown_steps"]), documents, main_sequence, chain, parameters
     )
     return Sequence(
         name=name,
@@ -711,11 +691,13 @@ def _build_steps(
     documents: dict[str, dict[str, Any]],
     main_sequence: str,
     chain: tuple[str, ...],
+    parameters: tuple[str, ...],
 ) -> list[Step]:
-    """One step list: Indexed steps expanded, every call given its own sequence."""
+    """One step list: indexed steps expanded, every call given its own sequence."""
     built = []
     expanded = _expand_indexed_steps(sequence_name, step_datas)
     for position, step_data in enumerate(expanded, start=1):
+        _check_locals(sequence_name, position, step_data, parameters)
         if sequence_step.is_sequence_step(step_data):
             step_data = dict(step_data)
             step_data["sequence"] = _called_sequence(
@@ -723,6 +705,29 @@ def _build_steps(
             )
         built.append(_build_step_or_refuse(sequence_name, position, step_data))
     return built
+
+
+def _check_locals(
+    sequence_name: str, position: int, step_data: dict[str, Any], parameters: tuple[str, ...]
+) -> None:
+    """Every `local` input names a parameter its own sequence declares - else a typo."""
+    inputs = step_data.get("inputs")
+    if not isinstance(inputs, dict):
+        return
+    for input_name, entry in inputs.items():
+        if not isinstance(entry, dict) or entry.get("type") != "local":
+            continue
+        local_name = entry.get("local_name")
+        if local_name in parameters:
+            continue
+        declared = ", ".join(parameters)
+        if not declared:
+            declared = "none"
+        raise RecipeError(
+            f"Sequence '{sequence_name}', step {position} ('{_step_label(step_data)}'): "
+            f"input '{input_name}' reads the parameter '{local_name}', which '{sequence_name}' "
+            f"does not declare. Its parameters: {declared}"
+        )
 
 
 def _called_sequence(
@@ -754,17 +759,32 @@ def _called_sequence(
             f"cannot be called from another sequence."
         )
     called_name = str(document["sequence_name"])
+    declared = [str(name) for name in document.get("parameters") or []]
+    supplied = [str(name) for name in step_data.get("inputs") or {}]
+    missing = [name for name in declared if name not in supplied]
+    if missing:
+        raise RecipeError(
+            f"{where}: '{called_name}' needs a value for {', '.join(missing)}. "
+            f"Give every parameter it declares under 'inputs': {', '.join(declared)}"
+        )
+    unknown = [name for name in supplied if name not in declared]
+    if unknown:
+        listed = ", ".join(declared)
+        if not listed:
+            listed = "none"
+        raise RecipeError(
+            f"{where}: '{called_name}' has no parameter {', '.join(unknown)}. "
+            f"Its parameters: {listed}"
+        )
     if called_name.lower() in {name.lower() for name in chain}:
         path = " -> ".join((*chain, called_name))
         raise RecipeError(f"{where}: calling '{called_name}' here would never end: {path}")
     return _build_sequence(document, documents, main_sequence, chain)
 
 
-def _expand_indexed_steps(
-    sequence_name: str, step_datas: list[Any]
-) -> list[Any]:
+def _expand_indexed_steps(sequence_name: str, step_datas: list[Any]) -> list[Any]:
     """
-    Replace every Indexed step with the ordinary steps it stands for.
+    Replace every indexed step with the ordinary steps it stands for.
 
     Everything downstream - the registry, the Sequencer, the events, the report -
     then deals with plain steps and never learns that the steptype exists. The
@@ -776,7 +796,7 @@ def _expand_indexed_steps(
         if not indexed_step.is_indexed_step(step_data):
             expanded.append(step_data)
             continue
-        step_name = step_data.get("step_name", "<unnamed>")
+        step_name = _step_label(step_data) or "<unnamed>"
         try:
             expanded.extend(indexed_step.expand_indexed_step(step_data))
         except ValueError as error:

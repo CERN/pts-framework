@@ -34,8 +34,9 @@ steps:
 
   # A Sequence step names the sequence it calls and nothing else it must have.
   # It takes no step_name - the row is named after the sequence - and no
-  # inputs or outputs: a group shares the run's globals and takes its verdict
-  # from its own steps.
+  # outputs: a group shares the run's globals and takes its verdict from its
+  # own steps. Its inputs exist only for a group that declares `parameters`
+  # (see Parity below).
   - steptype: Sequence
     sequence_name: PowerCycle
     description: First power cycle, before calibration.
@@ -45,8 +46,8 @@ steps:
     description: Written on the call, this wins over the sequence's own description.
 
   # The same group again. Every call gets its own copy of the steps, so the
-  # step table and the report keep the two apart. To run a group many times,
-  # write the call many times.
+  # step table and the report keep the two apart. To run a group many times
+  # with different values, see the parameterized call below.
   - steptype: Sequence
     sequence_name: PowerCycle
     description: Second power cycle, after calibration.
@@ -56,6 +57,13 @@ steps:
     sequence_name: Optional checks
     description: Not needed on this bench - skipped.
     skip: true
+
+  # A group called once per value: the call's inputs are the group's
+  # parameters, read inside with {type: local}. Three calls, one group row each.
+  - steptype: Sequence
+    sequence_name: Parity
+    inputs:
+      number: {indexed: [2, 4, 6]}
 
 teardown_steps:
   # A group may be called from teardown too; everything in it then runs to the
@@ -103,24 +111,20 @@ steps:
 sequence_name: Calibrate
 description: A group of parameterized additions.
 steps:
-  # Indexed works inside a group exactly as it does anywhere: one authored
-  # step, one real step per parameter set. (An Indexed step cannot *repeat* a
-  # group - a sequence is a group of steps, Indexed parametrizes one step.)
-  - steptype: Indexed
+  # Indexed values work inside a group exactly as anywhere: one authored
+  # step, one real step per position. (To repeat a whole group, see the
+  # parameterized Parity call in Main.)
+  - steptype: PythonModule
     step_name: Add numbers
     description: Three additions, one of them expecting the wrong sum.
-    template:
-      steptype: PythonModule
-      module: ../common/example_tests.py
-      method_name: add
-    parameter_sets:
-      - inputs: {a: 1, b: 1}
-        expect: {sum: 2}
-      - inputs: {a: 2, b: 3}
-        expect: {sum: 5}
-      # The deliberate FAIL: 6 + 7 is 13, not 12.
-      - inputs: {a: 6, b: 7}
-        expect: {sum: 12}
+    module: ../common/example_tests.py
+    method_name: add
+    inputs:
+      a: {indexed: [1, 2, 6]}
+      b: {indexed: [1, 3, 7]}
+    outputs:
+      # The deliberate FAIL is the last position: 6 + 7 is 13, not 12.
+      sum: {type: equals, indexed: [2, 5, 12]}
 ---
 sequence_name: Optional checks
 description: Skipped from Main - its steps show SKIP, its teardown still runs.
@@ -148,3 +152,16 @@ steps:
     step_name: Everything off
     description: Stand in for switching every supply off.
     wait_time: '0.1'
+---
+sequence_name: Parity
+description: One number, checked - called once per value from Main.
+parameters: [number]
+steps:
+  - steptype: PythonModule
+    step_name: Even check
+    module: ../common/example_tests.py
+    method_name: is_even
+    inputs:
+      number: {type: local, local_name: number}
+    outputs:
+      even: {type: passfail}

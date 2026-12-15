@@ -26,7 +26,7 @@ process of `pyhal` that the engine connects to at startup, or starts.
 | `core/` | the mediator and the engine process: routes every message between modules, runs the Sequencer and the Report as its threads, watches heartbeats, orchestrates shutdown. The only module that talks to more than one other. `hal_link.py` connects to the HAL server at startup (starting one when none runs) and closes it on both closes. |
 | `sequencer/` | the event loop that executes a loaded recipe; `execute_sequence()` runs each sequence on a worker thread of its own |
 | `recipe/` | the recipe data layer: parser, schema (Pydantic models), validation |
-| `step/` | the six registered step types — PythonModule, UserInteraction, UserWrite, UserLoading, Wait, Sequence — plus Indexed, expanded into generated steps at load time; the Runtime seams; `run_sequence()`, the body the Sequencer runs |
+| `step/` | the six registered step types — PythonModule, UserInteraction, UserWrite, UserLoading, Wait, Sequence; indexed values expanded into generated steps at load time; the Runtime seams; `run_sequence()`, the body the Sequencer runs |
 | `report/` | writes an incremental `report.csv` during the run and the HTML at the end, in the run's folder; the report files are named `<board id>_<start time>` |
 | `hmi/` | the operator's view: `hmi_client.py` is the protocol half every frontend shares; `cli/` and `gui/` (PySide6) differ only in presentation |
 | `api/` | embedding: `Pts` (the engine driven from code), `open_gui()`, and headless mode; `showcase.py` (`python -m pypts.api.showcase <case>`) walks through every case |

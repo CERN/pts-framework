@@ -140,11 +140,11 @@ summary { cursor: pointer; font-weight: 600; }
 <h2 id="1-the-model-in-30-seconds">1. The model in 30 seconds</h2>
 <p>A recipe is a <strong>multi-document YAML file</strong>:</p>
 <pre><code>document 1        recipe header   — name, version, description, main_sequence, globals, report_metadata
-document 2..N     sequences       — each: sequence_name, description, image_path, steps, teardown_steps</code></pre>
+document 2..N     sequences       — each: sequence_name, description, image_path, parameters, steps, teardown_steps</code></pre>
 <p>A <strong>sequence</strong> is an ordered list of <strong>steps</strong>. A <strong>step</strong> has a <code>steptype</code> (which kind of step it is, §10), a <code>step_name</code>, the fields its type needs, <code>inputs</code> (where its arguments come from, §6) and <code>outputs</code> (what to do with what it returned, §7).</p>
-<p><strong>One variable scope: <code>globals</code>, for the whole run.</strong> Steps never talk to each other directly — one stores a value with a <code>global</code> output, a later one reads it with a <code>global</code> input. Anything narrower is a step's own <code>inputs</code> and <code>outputs</code>.</p>
+<p><strong>One writable scope: <code>globals</code>, for the whole run.</strong> Steps never talk to each other directly — one stores a value with a <code>global</code> output, a later one reads it with a <code>global</code> input. The other values a step can read are read-only: a called sequence's <code>parameters</code>, given by the <code>Sequence</code> step that calls it and read with a <code>local</code> input (§6, §10). Anything narrower is a step's own <code>inputs</code> and <code>outputs</code>.</p>
 <p>Every step produces one <code>ResultType</code>. A sequence's result is the most severe of its steps' (§8).</p>
-<p><strong>One main sequence, any number of groups.</strong> <code>main_sequence</code> is the sequence that runs. Every other sequence document is a group of steps that main — or another group — calls with a <code>steptype: Sequence</code> step, as often and as deep as needed (§10).</p>
+<p><strong>One main sequence, any number of groups.</strong> <code>main_sequence</code> is the sequence that runs by default; any sequence can be started (§10). Every other sequence document is a group of steps that main — or another group — calls with a <code>steptype: Sequence</code> step, as often and as deep as needed (§10).</p>
 <pre><code>Recipe
 └── Sequence "Main"
     ├── steps           run in order
@@ -213,6 +213,7 @@ globals:                         # the run's variables and their starting values
 <pre><code class="language-yaml">sequence_name: Main          # required; what main_sequence and Sequence steps name
 description: Main test flow
 image_path: fixture.png      # optional; shown while the sequence runs (§5.1)
+parameters: [slot, mode]     # optional; values a Sequence step calling it must give (§10)
 steps:                       # required; at least one step
   - ...
 teardown_steps:              # optional; runs after the steps, whatever happened
@@ -222,9 +223,10 @@ teardown_steps:              # optional; runs after the steps, whatever happened
 <tr><td><code>steps</code></td><td>yes, at least one</td><td>The steps, run in order</td></tr>
 <tr><td><code>description</code></td><td>no (<code>""</code>)</td><td>GUI, log</td></tr>
 <tr><td><code>image_path</code></td><td>no</td><td>A picture the GUI shows while the sequence runs, for every step that has none of its own (§5.1)</td></tr>
+<tr><td><code>parameters</code></td><td>no (<code>[]</code>)</td><td>A list of names, no defaults: the values a <code>Sequence</code> step calling this sequence must give in its <code>inputs</code>. A step inside reads one with <code>{type: local, local_name: &lt;name&gt;}</code> (§6); nothing can write it. Each name may appear only once (§10)</td></tr>
 <tr><td><code>teardown_steps</code></td><td>no (<code>[]</code>)</td><td>Run after <code>steps</code> after a pass, a failure or a stop. Inside a teardown everything runs to the end: <code>continue_on_error: false</code> does not stop it</td></tr>
 </tbody></table>
-<p>Any other sequence key is <strong>refused</strong> when the recipe loads, so a typo such as <code>teardown_step:</code> cannot quietly drop the teardown. Removed on purpose, and refused with what to do instead: <code>setup_steps</code> (put those steps at the front of <code>steps</code>), <code>locals</code> (use <code>globals</code>), and <code>parameters</code> / <code>outputs</code> (a called sequence shares the run's globals).</p>
+<p>Any other sequence key is <strong>refused</strong> when the recipe loads, so a typo such as <code>teardown_step:</code> cannot quietly drop the teardown. Removed on purpose, and refused with what to do instead: <code>setup_steps</code> (put those steps at the front of <code>steps</code>), <code>locals</code> (a value for the whole run is a global; a value a caller hands in is a parameter), and <code>outputs</code> (a called sequence shares the run's globals).</p>
 <hr>
 <h2 id="5-step-common-fields">5. Step — common fields</h2>
 <pre><code class="language-yaml">- steptype: PythonModule     # required; selects the step type (§10)
@@ -241,7 +243,8 @@ teardown_steps:              # optional; runs after the steps, whatever happened
 <ul>
 <li><strong>An unknown key is refused</strong> when the recipe loads — every key becomes an argument of the step, so a typo (<code>skipp: true</code>) is an error, not a silently ignored line.</li>
 <li><code>skip</code> and <code>continue_on_error</code> take <code>true</code>/<code>false</code>; a text field takes text or a number (§12).</li>
-<li>Three step types differ: a <code>Sequence</code> step is named after the sequence it calls and takes no <code>step_name</code>, <code>id</code>, <code>inputs</code> or <code>outputs</code>; an <code>Indexed</code> step takes no <code>id</code> and puts <code>inputs</code> and <code>outputs</code> on its <code>template</code> (§10); a <code>Wait</code> step takes no <code>inputs</code> or <code>outputs</code> — <code>wait_time</code> is written directly on the step.</li>
+<li>Two step types differ: a <code>Sequence</code> step is named after the sequence it calls and takes no <code>step_name</code>, <code>id</code> or <code>outputs</code> — its <code>inputs</code> are the called sequence's parameters (§10); a <code>Wait</code> step takes no <code>inputs</code> or <code>outputs</code> — <code>wait_time</code> is written directly on the step.</li>
+<li>A step with an indexed value (§6.3) takes no <code>id</code>: it becomes several steps.</li>
 </ul>
 <h3 id="5-1-image-path">5.1 <code>image_path</code> — a picture while the step runs</h3>
 <p>Any step, of any type, and any sequence may name a picture. The GUI shows it on the right while that step (or sequence) runs — a wiring diagram, where to put the probe, what the fixture should look like.</p>
@@ -249,7 +252,7 @@ teardown_steps:              # optional; runs after the steps, whatever happened
 <li>A path <strong>relative to the recipe's own folder</strong>, or an absolute one — the same rule as <code>module:</code>.</li>
 <li>A step's picture goes away when the step ends. A step without one shows its sequence's; inside a called sequence with neither, the calling <code>Sequence</code> step's, and so on outward. With no picture anywhere, the GUI shows a card with the running step, the elapsed time, the verdicts so far and the last failure.</li>
 <li>On a question step (<code>UserInteraction</code>, <code>UserWrite</code>, <code>UserLoading</code>) the picture shows beside the question. A question step without one leaves the run's view as it is while it waits — its sequence's picture if that has one, otherwise no picture at all — the step card at the top of the panel names the step.</li>
-<li>On an <code>Indexed</code> step it goes on every generated step, unless the <code>template</code> names its own.</li>
+<li>On a step with an indexed value (§6.3) it goes on every generated step.</li>
 <li><strong>A file that is not there does not stop anything.</strong> The recipe loads, the operator is told once which pictures are missing, and "No image available" is shown in their place.</li>
 <li>The CLI and headless mode ignore it.</li>
 </ul>
@@ -264,7 +267,7 @@ teardown_steps:              # optional; runs after the steps, whatever happened
 <li>The value is the <strong>name</strong> of a stream, kept exactly as written. It is not a path and is not resolved against the recipe's folder.</li>
 <li>A numeric name must be quoted: <code>graph: "07"</code> (an unquoted <code>07</code> is a number to YAML).</li>
 <li>On a <code>Sequence</code> step it is taken like on any other step. A sequence document has no <code>graph</code>.</li>
-<li>On an <code>Indexed</code> step it goes on every generated step, unless the <code>template</code> names its own.</li>
+<li>On a step with an indexed value (§6.3) it goes on every generated step.</li>
 <li>Worked example: <code>resources/recipes/stepgraph_recipes/stepgraph_demo.yml</code> with its test code <code>sine_tests.py</code> (GUI to see the graph; it runs headless too and writes the CSVs). The test code registers a stream with <code>register_stream("sine", unit="V")</code> from <code>pypts.stream_handler</code> and calls <code>push(x, y)</code>.</li>
 </ul>
 <hr>
@@ -272,13 +275,16 @@ teardown_steps:              # optional; runs after the steps, whatever happened
 <pre><code class="language-yaml">inputs:
   channel: 1                                           # a literal: the value itself
   label: 'rail A'
-  target: {type: global, global_name: target_voltage}  # the value of a global</code></pre>
+  target: {type: global, global_name: target_voltage}  # the value of a global
+  slot: {type: local, local_name: slot}                # a parameter of this sequence
+  delay: {indexed: [1, 2, 5]}                          # one run per value (§6.3)</code></pre>
 <table><thead><tr><th>Written as</th><th>Value the step gets</th></tr></thead><tbody>
 <tr><td>anything but a mapping</td><td>the value itself, as written</td></tr>
 <tr><td><code>{type: global, global_name: &lt;name&gt;}</code></td><td>the global's value when the step runs</td></tr>
+<tr><td><code>{type: local, local_name: &lt;name&gt;}</code></td><td>the value the <code>Sequence</code> step calling this sequence gave for its parameter <code>&lt;name&gt;</code> (§4, §10). Read-only. A name the sequence does not declare under <code>parameters</code> is refused at load time; run on its own (not called), the sequence has no value, and the step ends <code>ERROR</code></td></tr>
+<tr><td><code>{indexed: [&lt;value&gt;, ...]}</code></td><td>the step runs once per value: §6.3</td></tr>
 </tbody></table>
-<p>A mapping must name its <code>type</code>; <code>global</code> is the only one. <strong>No type coercion:</strong> <code>'45'</code> is the string <code>"45"</code>, <code>45</code> the int. A global name is found exactly as written — <code>7</code> and <code>'7'</code> are two globals.</p>
-<p><strong>Repeating a step over several parameter sets</strong> is an <code>Indexed</code> step with a <code>template</code> and <code>parameter_sets</code>, expanded into ordinary steps when the recipe loads (§10).</p>
+<p>A mapping must name its <code>type</code> — <code>global</code> or <code>local</code> — or be <code>{indexed: [...]}</code>. <strong>No type coercion:</strong> <code>'45'</code> is the string <code>"45"</code>, <code>45</code> the int. A global name is found exactly as written — <code>7</code> and <code>'7'</code> are two globals.</p>
 <h3 id="6-1-module-resolution">6.1 Where <code>module:</code> is found</h3>
 <p>A <code>PythonModule</code> step's <code>module:</code> is tried, in order, as:</p>
 <ol>
@@ -294,6 +300,28 @@ teardown_steps:              # optional; runs after the steps, whatever happened
 <li><strong><code>assert</code></strong> the check directly — a failing assert is that step's <code>FAIL</code>, with the assert's message as the reason: <code>assert 4.9 &lt;= voltage &lt;= 5.1, f"voltage {voltage} is out of range"</code>. Always write the message; a bare assert fails with nothing to read but the step's inputs. (An <code>assert</code> vanishes under <code>python -O</code>; run pypts without it.)</li>
 </ul>
 <p><strong>Anything else that gets out of the function is an <code>ERROR</code></strong> — any other exception, and <code>sys.exit()</code> whatever the exit code, even 0. The distinction is what the technician reads: <code>FAIL</code> means the DUT failed a check, <code>ERROR</code> means the test itself could not run — so never raise an ordinary exception to report a bad measurement, and never catch a real fault just to return something in its place. Neither a <code>FAIL</code> nor an <code>ERROR</code> ends the run by itself: the run carries on — or halts, if the step says <code>continue_on_error: false</code> (§9.1) — and the teardown still runs.</p>
+<h3 id="6-3-indexed-values">6.3 <code>{indexed: [...]}</code> — run a step once per value</h3>
+<pre><code class="language-yaml">- steptype: PythonModule
+  step_name: Add numbers
+  module: example_tests.py
+  method_name: add
+  inputs:
+    a: {indexed: [2, 2, 4]}
+    b: {indexed: [4, 6, 6]}
+  outputs:
+    sum: {type: equals, indexed: [6, 8, 10]}        # indexed in place of value
+    # a range bound may be indexed too, either or both:
+    #   v: {type: range, min: {indexed: [1, 2, 3]}, max: 5}</code></pre>
+<p>Any <code>inputs</code> value, an <code>equals</code> output's expected value and a <code>range</code> bound may be a list to run through. The step is <strong>expanded when the recipe loads</strong> into one ordinary step per position: run <em>i</em> takes the <em>i</em>-th value of every list. The step table pre-fills with N rows and the CSV gets N rows. N is fixed at load time — "run once per device an earlier step found" is not expressible.</p>
+<ul>
+<li><strong>Every list on one step has the same length</strong>, and none is empty — refused at load time otherwise. No combinations, no truncation.</li>
+<li>The values are plain literals: an indexed input or range bound refuses a mapping as a list item, and a <code>global</code> or <code>local</code> input cannot be indexed.</li>
+<li>Generated steps are named after their indexed inputs — <code>Add numbers [a=2, b=4]</code> — so a failed row explains itself without opening the recipe. A step that indexes only its outputs falls back to a counter: <code>Add numbers 1/3</code>. On a <code>Sequence</code> call the base name is the called sequence: <code>Parity [number=2]</code> (§10).</li>
+<li>A check that is the same on every row stays an ordinary output; only the values that change are lists.</li>
+<li>Everything else on the step — <code>description</code>, <code>image_path</code>, <code>graph</code>, <code>skip</code>, <code>continue_on_error</code> — goes on every generated step.</li>
+<li><strong>Refused at load time:</strong> an <code>id</code> on a step with an indexed value (it becomes several steps); lists of different lengths; an empty list; anything beside <code>indexed</code> in <code>{indexed: [...]}</code>; <code>value</code> and <code>indexed</code> together on an <code>equals</code> output.</li>
+<li>Worked example: <code>resources/recipes/indexedstep_recipes/indexedstep_demo.yml</code> (runs headless).</li>
+</ul>
 <hr>
 <h2 id="7-outputs-judging-and-storing-results">7. <code>outputs</code> — judging and storing results</h2>
 <pre><code class="language-yaml">outputs:
@@ -303,8 +331,8 @@ teardown_steps:              # optional; runs after the steps, whatever happened
 <p>Each entry names one value the step returned and says what to do with it. An entry is always a mapping and always names its <code>type</code>:</p>
 <table><thead><tr><th><code>type</code></th><th>Extra keys</th><th>Effect on the result</th></tr></thead><tbody>
 <tr><td><code>passfail</code></td><td>—</td><td><code>PASS</code> if the value is <code>True</code>, <code>FAIL</code> if it is <code>False</code>. Python's or numpy's bool only: any other value — <code>"FAIL"</code>, <code>0</code>, <code>None</code> — is an <code>ERROR</code>. Refused on <code>UserInteraction</code> and <code>UserWrite</code>, which return text: use <code>equals</code></td></tr>
-<tr><td><code>equals</code></td><td><code>value</code></td><td><code>PASS</code> if the value <code>== value</code> (no coercion), else <code>FAIL</code></td></tr>
-<tr><td><code>range</code></td><td><code>min</code>, <code>max</code></td><td><code>PASS</code> if <code>min ≤ float(value) ≤ max</code>, else <code>FAIL</code></td></tr>
+<tr><td><code>equals</code></td><td><code>value</code> (or <code>indexed</code>, §6.3)</td><td><code>PASS</code> if the value <code>== value</code> (no coercion), else <code>FAIL</code></td></tr>
+<tr><td><code>range</code></td><td><code>min</code>, <code>max</code> (either may be <code>{indexed: [...]}</code>, §6.3)</td><td><code>PASS</code> if <code>min ≤ float(value) ≤ max</code>, else <code>FAIL</code></td></tr>
 <tr><td><code>pass</code></td><td>—</td><td>Not a measurement: the result is <code>DONE</code>, whatever came back; the step need not return it</td></tr>
 <tr><td><code>global</code></td><td><code>global_name</code></td><td>Stores the value in that global; leaves the result alone</td></tr>
 </tbody></table>
@@ -329,12 +357,12 @@ teardown_steps:              # optional; runs after the steps, whatever happened
   step_name: power_on
   continue_on_error: false   # end the run if this step errors or fails
   ...</code></pre>
-<p>Default is <code>true</code> (carry on). Set <code>false</code> when stopping is safer — power supply never came up, fixture is open. It is accepted on every step type and only on steps: there is no recipe-level form. On an <code>Indexed</code> step it applies to every generated step. Teardown steps always run to the end regardless. <code>critical:</code> is no longer supported and is refused at load time.</p>
+<p>Default is <code>true</code> (carry on). Set <code>false</code> when stopping is safer — power supply never came up, fixture is open. It is accepted on every step type and only on steps: there is no recipe-level form. On a step with an indexed value (§6.3) it applies to every generated step. Teardown steps always run to the end regardless. <code>critical:</code> is no longer supported and is refused at load time.</p>
 <h3 id="9-2-abort">9.2 Abort</h3>
 <p>A stop request is checked <em>between</em> steps, never inside one, so a step can leave its hardware in a known state. Every step that did not run is still recorded as <code>SKIP</code> with the reason "Not run: the run was stopped by the operator.", so the step table and the CSV have a row for each; the run's result is <code>STOP</code>. Interactive steps poll for the stop every 100 ms while waiting for the operator.</p>
 <hr>
 <h2 id="10-step-type-catalogue">10. Step type catalogue</h2>
-<p>Six step types are available (plus <code>Indexed</code>, which is expanded at load time). <code>steptype</code> values are case-insensitive.</p>
+<p>Six step types are available. <code>steptype</code> values are case-insensitive. To run a step once per value of a list, write the list on the step itself (§6.3) — there is no indexed step type.</p>
 <h3 id="pythonmodule-run-user-python"><code>PythonModule</code> — run user Python</h3>
 <pre><code class="language-yaml">- steptype: PythonModule
   step_name: measure_voltage
@@ -416,6 +444,10 @@ steps:
     graph: sine                  # optional; §5.2
     skip: false                  # optional
     continue_on_error: true      # optional
+  - steptype: Sequence
+    sequence_name: Parity
+    inputs:                      # the called sequence's parameters, every one of them
+      number: {indexed: [2, 4, 6]}   # three calls: Parity [number=2], [number=4], [number=6]
 teardown_steps:
   - steptype: Sequence
     sequence_name: Shutdown      # a group may be called from teardown too
@@ -425,14 +457,30 @@ description: Switch the unit off and on again
 steps:
   - ...
 teardown_steps:
-  - ...</code></pre>
+  - ...
+---
+sequence_name: Parity
+parameters: [number]             # what a call must give
+steps:
+  - steptype: PythonModule
+    step_name: Is it even
+    module: example_tests.py
+    method_name: is_even
+    inputs:
+      number: {type: local, local_name: number}   # read the parameter
+    outputs:
+      even: {type: passfail}</code></pre>
 <p>Group tests in sequence documents of their own and run them inside main. A <code>Sequence</code> step names the sequence it calls; that sequence is written exactly like any other sequence document.</p>
 <ul>
-<li><strong>No <code>step_name</code>, <code>inputs</code>, <code>outputs</code> or <code>id</code></strong> — all four are refused at load time. The row is named after the called sequence; a group shares the run's globals; its verdict comes from its steps; every call gets fresh ids.
+<li><strong>No <code>step_name</code>, <code>outputs</code> or <code>id</code></strong> — all three are refused at load time. The row is named after the called sequence; a group shares the run's globals; its verdict comes from its steps; every call gets fresh ids.
 </li>
-<li><strong>Call as often and as deep as you like.</strong> A group may call other groups, and the same group may be called many times — each call is its own copy with its own rows. To run a group N times, write the call N times; there is no repeat key.
+<li><strong>Parameters.</strong> A sequence that declares <code>parameters</code> (§4) gets their values from the call's <code>inputs</code>: one entry per parameter, each a literal, a <code>global</code>, a <code>local</code> (a parameter of the calling sequence) or <code>{indexed: [...]}</code>. Inside, a step reads one with <code>{type: local, local_name: &lt;name&gt;}</code>; parameters are read-only, and a value that lives the whole run is still a global. A sequence with parameters may still be started on its own; a step that reads a parameter then ends <code>ERROR</code>.
 </li>
-<li><strong>Refused at load time:</strong> a <code>sequence_name</code> no sequence has, a call to the main sequence, and a sequence that ends up calling itself (the error shows the chain, e.g. <code>Main -&gt; PowerCycle -&gt; Settle -&gt; PowerCycle</code>). A <code>Sequence</code> step cannot be the <code>template</code> of an <code>Indexed</code> step; an <code>Indexed</code> step <em>inside</em> a called sequence works as usual.
+<li><strong>Indexed calls.</strong> <code>{indexed: [...]}</code> in a call's <code>inputs</code> calls the group once per value, each call its own group row named after its values: <code>Parity [number=2]</code>. The rules are §6.3's.
+</li>
+<li><strong>Call as often and as deep as you like.</strong> A group may call other groups, and the same group may be called many times — each call is its own copy with its own rows. To run a group N times, write the call N times or index its inputs; there is no repeat key.
+</li>
+<li><strong>Refused at load time:</strong> a <code>sequence_name</code> no sequence has, a call to the main sequence, a sequence that ends up calling itself (the error shows the chain, e.g. <code>Main -&gt; PowerCycle -&gt; Settle -&gt; PowerCycle</code>), a parameter the called sequence declares and the call does not give, an <code>inputs</code> name it does not declare, and a <code>local</code> input naming a parameter its own sequence does not declare. Indexed values <em>inside</em> a called sequence work as usual.
 </li>
 <li><strong>A group is one result.</strong> Its verdict is the worst of everything it ran, its own teardown included. Its steps follow its row in the step table.
 </li>
@@ -447,32 +495,10 @@ teardown_steps:
 <li>Worked example: <code>resources/recipes/sequencestep_recipes/sequencestep_demo.yml</code> (runs headless).
 </li>
 </ul>
-<p><strong>Frontend status:</strong> the step table indents group rows, and the verificator checks <code>Sequence</code> steps (§13). Still open (roadmap): every sequence can still be started, not only main; the report has no group column yet; and the Recipe Creator's add-step form writes a <code>step_name</code> the step refuses.</p>
-<h3 id="indexed-repeat-a-step-over-parameter-sets"><code>Indexed</code> — repeat a step over parameter sets</h3>
-<pre><code class="language-yaml">- steptype: Indexed
-  step_name: Add numbers       # the base name of every generated step
-  template:                    # one ordinary step, written as usual
-    steptype: PythonModule
-    module: example_tests.py
-    method_name: add
-  parameter_sets:              # at least one entry
-    - inputs: {a: 1, b: 1}
-      expect: {sum: 2}
-    - inputs: {a: 2, b: 3}
-      expect: {sum: 5}</code></pre>
-<p>Run the same step once per parameter set. An <code>Indexed</code> step is <strong>expanded when the recipe loads</strong>: each set becomes one ordinary step built from the <code>template</code>, so the step table pre-fills with N rows and the CSV gets N rows. N is fixed at load time — "run once per device an earlier step found" is not expressible. Nothing downstream ever sees the steptype.</p>
-<ul>
-<li>A set's <code>inputs</code> are direct values, merged key by key over the <code>template</code>'s own <code>inputs</code>; its <code>expect</code> entries are shorthand <code>equals</code> checks on the named outputs. A check that needs <code>range</code>, <code>passfail</code> or <code>global</code> goes on the <code>template</code>, which takes the full <code>inputs</code>/<code>outputs</code> vocabulary (§6, §7).</li>
-<li>A set carries <code>inputs</code> and/or <code>expect</code> — at least one of the two, and nothing else.</li>
-<li>Generated steps are named after their parameters — <code>Add numbers [a=2, b=3]</code> — so a failed row explains itself without opening the recipe; a set with no <code>inputs</code> falls back to a counter: <code>Add numbers 1/10</code>.</li>
-<li>The <code>template</code> needs no <code>step_name</code> of its own: the <code>Indexed</code> step's <code>step_name</code> is the base name.</li>
-<li>The wrapper's <code>description</code>, <code>image_path</code> and <code>graph</code> go on every generated step unless the <code>template</code> names its own; <code>skip</code> and <code>continue_on_error</code> on the wrapper apply to every generated step.</li>
-<li><strong>Refused at load time:</strong> <code>id</code>, <code>inputs</code> or <code>outputs</code> on the <code>Indexed</code> step itself (they belong on the <code>template</code>); an empty <code>parameter_sets</code>; a set with neither <code>inputs</code> nor <code>expect</code>, or with any other key; a <code>template</code> that carries an <code>id</code> or is a <code>Sequence</code> or <code>Indexed</code> step.</li>
-<li>Worked example: <code>resources/recipes/indexedstep_recipes/indexedstep_demo.yml</code> (runs headless).</li>
-</ul>
+<p><strong>Frontend status:</strong> the step table indents group rows, and the verificator checks <code>Sequence</code> steps (§13). Every sequence can be started, main or not. Still open (roadmap): the report has no group column yet; and the Recipe Creator's add-step form writes a <code>step_name</code> the step refuses and offers neither <code>parameters</code>, a call's <code>inputs</code> nor indexed values — write those in the text.</p>
 <hr>
 <h2 id="11-step-types-not-yet-available">11. Step types not yet available</h2>
-<table><thead><tr><th>Old type</th><th>Status in new architecture</th></tr></thead><tbody><tr><td><code>SSHConnectStep</code> / <code>SSHCloseStep</code></td><td>Not step types in the new architecture — SSH is a framework facility: the hardware layer's <code>SshDriver</code> (<code>pyhal.drivers.ssh</code>), reached from test code with <code>pyhal.get_device("&lt;name&gt;")</code>; credentials live in the device's bare <code>[&lt;name&gt;]</code> section of <code>bench.ini</code></td></tr><tr><td><code>SequenceStep</code></td><td>Available as <code>steptype: Sequence</code> (§10) — call another sequence of the recipe as a group, nested to any depth</td></tr><tr><td><code>UserRunMethodStep</code></td><td>Deprecated — use <code>UserInteraction</code> + <code>PythonModule</code> in sequence</td></tr><tr><td><code>IndexedStep</code></td><td>Available as <code>steptype: Indexed</code> (<code>template</code> + <code>parameter_sets</code>, §10), expanded at load time; the old <code>indexed: true</code> input flag is gone</td></tr></tbody></table>
+<table><thead><tr><th>Old type</th><th>Status in new architecture</th></tr></thead><tbody><tr><td><code>SSHConnectStep</code> / <code>SSHCloseStep</code></td><td>Not step types in the new architecture — SSH is a framework facility: the hardware layer's <code>SshDriver</code> (<code>pyhal.drivers.ssh</code>), reached from test code with <code>pyhal.get_device("&lt;name&gt;")</code>; credentials live in the device's bare <code>[&lt;name&gt;]</code> section of <code>bench.ini</code></td></tr><tr><td><code>SequenceStep</code></td><td>Available as <code>steptype: Sequence</code> (§10) — call another sequence of the recipe as a group, nested to any depth</td></tr><tr><td><code>UserRunMethodStep</code></td><td>Deprecated — use <code>UserInteraction</code> + <code>PythonModule</code> in sequence</td></tr><tr><td><code>IndexedStep</code></td><td>Replaced by indexed values on any step (<code>{indexed: [...]}</code>, §6.3), expanded at load time; the old <code>indexed: true</code> input flag is gone, and so is the short-lived <code>Indexed</code> step type — both are refused at load</td></tr></tbody></table>
 <hr>
 <h2 id="12-yaml-pitfalls">12. YAML pitfalls</h2>
 <ol>
@@ -504,10 +530,10 @@ teardown_steps:
 <p>The Recipe Creator's verificator (<code>helper_applications/recipe_creator/verificator.py</code>) answers one question: <strong>would PyPTS load this recipe?</strong> It answers it with the framework's own checks, so it can never disagree with the real load. It returns every problem in one pass, each with a line number and a hint on how to fix it.</p>
 <p><strong>Errors</strong> — the recipe will not load:</p>
 <ul>
-<li>Everything the framework's recipe models check: required fields, value types, unknown step keys, the <code>inputs</code>/<code>outputs</code> vocabulary, <code>Sequence</code> and <code>Indexed</code> step shapes, <code>report_metadata</code>. The message is the framework's own, for example <code>sequence 'Main', steps[1] 'Pause': wait_time: Field required</code>.</li>
+<li>Everything the framework's recipe models check: required fields, value types, unknown step keys, the <code>inputs</code>/<code>outputs</code> vocabulary, indexed values (§6.3), <code>Sequence</code> step shapes, <code>report_metadata</code>. The message is the framework's own, for example <code>sequence 'Main', steps[1] 'Pause': wait_time: Field required</code>.</li>
 <li>The file's structure: an empty file, a document that is not a YAML mapping, a first document that is not the header (or looks like a sequence), and a header with no sequence documents after it.</li>
 <li>A duplicate sequence name (compared without case), and a <code>main_sequence</code> that names no sequence.</li>
-<li>Once all of the above is clean, whatever the framework's real load still refuses: <code>select</code> that is neither <code>file</code> nor <code>folder</code>, an empty <code>method_name</code> or <code>options</code>, a <code>Sequence</code> step calling a sequence that does not exist, the main sequence, or itself in a loop. These are found one at a time and carry no line number.</li>
+<li>Once all of the above is clean, whatever the framework's real load still refuses: <code>select</code> that is neither <code>file</code> nor <code>folder</code>, an empty <code>method_name</code> or <code>options</code>, a <code>Sequence</code> step calling a sequence that does not exist, the main sequence, or itself in a loop, or leaving out a parameter it declares or giving one it does not, and a <code>local</code> input naming a parameter its sequence does not declare. These are found one at a time and carry no line number.</li>
 </ul>
 <p><strong>Warnings</strong> — the recipe loads, but something looks wrong: <code>version</code> written as a number, an empty <code>name</code> or <code>version</code>. An unknown or removed key in the header or a sequence is an error, as it is for the framework.</p>
 <p><strong>Not checked</strong>: that <code>module</code>/<code>method_name</code> exist — the framework looks at those when the recipe loads (a warning, §6.1), but the verificator checks text alone, with no folder to resolve a file against. Also not checked, because the framework does not check it at load time either: that a <code>global</code> input names a global something will have set, or the value of <code>wait_time</code>. A missing <code>image_path</code> file is not reported either: it never stops a recipe, and the framework tells the operator about it when the recipe is loaded (§5.1).</p>

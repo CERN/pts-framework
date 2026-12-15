@@ -25,6 +25,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from pypts.step.indexed_step import INDEXED_KEY, is_indexed_step, run_count
 from pypts.step.sequence_step import REFUSED_KEYS as SEQUENCE_STEP_REFUSED_KEYS
 
 ################################ CONSTANTS ################################
@@ -66,20 +67,20 @@ HEADER_DEFAULTS: dict[str, Any] = {
 SEQUENCE_REQUIRED: tuple[str, ...] = ("sequence_name", "steps")
 
 #: Optional sequence fields and their defaults - a sequence declares almost
-#: nothing. Three keys were removed rather than kept:
+#: nothing. Two keys were removed rather than kept:
 #:   `setup_steps`  ran in front of `steps` and meant nothing else, so those
 #:                  steps belong at the front of `steps`;
-#:   `parameters` / `outputs`  a declared interface for a called sequence. A
-#:                  Sequence step calls another sequence without one: the
-#:                  group shares the run's globals (step.md 2.8);
-#:   `locals`       a scope per sequence - global in reach, but only for as
-#:                  long as one sequence ran, which is neither one thing nor
-#:                  the other. There is **one** scope now: `globals`, for the
-#:                  whole run. Anything narrower than that is a step's own
-#:                  `inputs` and `outputs`.
+#:   `locals` / `outputs`  a scope per sequence, and a declared result for a
+#:                  called sequence. There is **one** scope for a value that
+#:                  lives the whole run: `globals`. A value a caller hands in is
+#:                  a parameter.
+#: `parameters` is a key: the names a Sequence step calling this sequence must
+#: supply through its `inputs`; steps read them with `{type: local, local_name:
+#: <name>}`. No defaults: a call that leaves one out is refused at load.
 SEQUENCE_DEFAULTS: dict[str, Any] = {
     "description": "",
     "image_path": None,
+    "parameters": [],
     "teardown_steps": [],
 }
 
@@ -90,12 +91,6 @@ STEP_REQUIRED: tuple[str, ...] = ("steptype", "step_name")
 #: Sequence step is named after the sequence it calls (step/sequence_step.py).
 UNNAMED_STEP_TYPES: tuple[str, ...] = ("sequence",)
 
-#: Steptypes that are expanded when the recipe loads and never run as a step of
-#: their own, so they exist in the rules below but not in the step registry.
-#: `indexed` becomes one ordinary step per parameter set - see
-#: pypts.step.indexed_step.
-EXPANDED_STEP_TYPES: tuple[str, ...] = ("indexed",)
-
 #: What each steptype additionally requires, keyed by lowercased steptype.
 #: These are the only steptypes a recipe may name.
 STEP_TYPE_REQUIRED: dict[str, tuple[str, ...]] = {
@@ -105,7 +100,6 @@ STEP_TYPE_REQUIRED: dict[str, tuple[str, ...]] = {
     "userloading": ("message",),
     "wait": ("wait_time",),
     "sequence": ("sequence_name",),
-    "indexed": ("template", "parameter_sets"),
 }
 
 #: Each steptype as it is written in a recipe and shown to an author, keyed as
@@ -118,16 +112,16 @@ STEP_TYPE_NAMES: dict[str, str] = {
     "userloading": "UserLoading",
     "wait": "Wait",
     "sequence": "Sequence",
-    "indexed": "Indexed",
 }
 
-#: The `type` an `inputs` entry may name, and the key it needs beside it.
-#: There is exactly one, because there are exactly two places a value can
-#: come from: an entry that is **not** a mapping is the literal itself
-#: (`a: 2`), and a mapping reads the run's globals. The old `direct` type
-#: with its `value` key was a second spelling of the literal and is gone.
+#: The `type` an `inputs` entry may name, and the key it needs beside it. An
+#: entry that is **not** a mapping is the literal itself (`a: 2`); `global`
+#: reads the run's globals; `local` reads a parameter of the sequence the step
+#: is in (read-only, supplied by the call). `{indexed: [...]}` (a mapping with
+#: no `type`) runs the step once per value - see pypts.step.indexed_step.
 INPUT_TYPES: dict[str, tuple[str, ...]] = {
     "global": ("global_name",),
+    "local": ("local_name",),
 }
 
 #: The `type` an `outputs` entry may name. `passfail`, `equals` and `range`
@@ -183,13 +177,9 @@ STEP_TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
     # step's constructor when the recipe loads. The chosen path is the output.
     "userloading": {"select": "file", "outputs": {}},
     "wait": {},
-    # A Sequence step owns no mappings: a called sequence shares the run's
-    # globals and takes its verdict from its own steps.
-    "sequence": {},
-    # An Indexed step owns no mappings of its own: what every generated step
-    # shares goes on the `template`, what differs goes in a `parameter_sets`
-    # entry. It is gone before anything is built.
-    "indexed": {},
+    # A Sequence step's `inputs` are the called sequence's parameters; it owns no
+    # `outputs`: its verdict is its steps'.
+    "sequence": {"inputs": {}},
 }
 
 
@@ -237,6 +227,20 @@ class _RecipeModel(BaseModel):
 def _refuse(reason: str) -> NoReturn:
     """Refuse a value with a sentence of our own; Pydantic adds no prefix to it."""
     raise PydanticCustomError("recipe_refused", reason)
+
+
+def _indexed_entry(value: dict[str, Any]) -> None:
+    """`{indexed: [...]}`: a non-empty list of literals, and nothing beside it."""
+    if set(value) != {INDEXED_KEY}:
+        _refuse("an indexed value is written {indexed: [...]} with nothing beside it")
+    values = value[INDEXED_KEY]
+    if not isinstance(values, list):
+        _refuse("'indexed' takes a list: {indexed: [1, 2, 3]}")
+    if not values:
+        _refuse("an indexed list is empty; it needs one value per run")
+    for item in values:
+        if isinstance(item, dict):
+            _refuse("an indexed list holds plain values; a mapping cannot be one of them")
 
 
 # -- header ----------------------------------------------------------------------
@@ -316,18 +320,28 @@ class HeaderSchema(_RecipeModel):
 
 def _input_entry(value: Any) -> Any:
     """
-    One `inputs` entry. A mapping reads the run's globals and names its type;
+    One `inputs` entry. A mapping names its type or is `{indexed: [...]}`;
     anything else is the literal value itself (INPUT_TYPES).
     """
     if not isinstance(value, dict):
         return value
+    if INDEXED_KEY in value and "type" not in value:
+        _indexed_entry(value)
+        return value
     known = ", ".join(sorted(INPUT_TYPES))
     declared = value.get("type")
     if declared is None:
-        _refuse(f"a mapping names its 'type' ({known}); a literal value is written as itself")
+        _refuse(
+            f"a mapping names its 'type' ({known}) or is {{indexed: [...]}}; "
+            "a literal value is written as itself"
+        )
     # A mapping or a list cannot be looked up in INPUT_TYPES; it is unknown too.
     if not isinstance(declared, str) or declared not in INPUT_TYPES:
         _refuse(f"unknown type '{declared}'. Available: {known}")
+    if INDEXED_KEY in value:
+        _refuse(
+            f"a '{declared}' value cannot be indexed: the list must be known when the recipe loads"
+        )
     for key in INPUT_TYPES[declared]:
         if value.get(key) is None:
             _refuse(f"a '{declared}' entry needs '{key}'")
@@ -356,15 +370,59 @@ class EqualsOutput(_RecipeModel):
     type: Literal["equals"] = Field(
         description="Passes if the returned value equals 'value' exactly."
     )
-    value: Any = Field(description="The value the step must return to pass.", examples=[5])
+    value: Any = Field(
+        default=None, description="The value the step must return to pass.", examples=[5]
+    )
+    indexed: list[Any] | None = Field(
+        default=None,
+        description=(
+            "Instead of 'value': one expected value per run of an indexed step, "
+            "in the order of its indexed inputs."
+        ),
+        examples=[[6, 8, 10]],
+    )
+
+    @model_validator(mode="after")
+    def _value_or_indexed(self) -> Self:
+        has_value = "value" in self.model_fields_set
+        has_indexed = "indexed" in self.model_fields_set
+        if has_value and has_indexed:
+            _refuse("an equals entry takes 'value' or 'indexed', not both")
+        if not has_value and not has_indexed:
+            _refuse("an equals entry needs 'value' (or 'indexed' on an indexed step)")
+        if has_indexed and not self.indexed:
+            _refuse("an indexed list is empty; it needs one value per run")
+        return self
+
+
+def _range_bound(value: Any) -> Any:
+    """
+    A bound is a value written as itself, or {indexed: [...]}.
+
+    Any other mapping is refused here. Whether a value is a number is not
+    checked at load: judging the range turns a bound that is not one into an
+    ERROR on the step.
+    """
+    if isinstance(value, dict):
+        if INDEXED_KEY not in value:
+            _refuse("a bound is a value written as itself, or {indexed: [...]}; no other mapping")
+        _indexed_entry(value)
+    return value
+
+
+RangeBound = Annotated[Any, AfterValidator(_range_bound)]
 
 
 class RangeOutput(_RecipeModel):
     type: Literal["range"] = Field(
         description="Passes if the returned value is between 'min' and 'max'."
     )
-    min: Any = Field(description="The lowest value that passes.", examples=[4.9])
-    max: Any = Field(description="The highest value that passes.", examples=[5.1])
+    min: RangeBound = Field(
+        description="The lowest value that passes, or {indexed: [...]}.", examples=[4.9]
+    )
+    max: RangeBound = Field(
+        description="The highest value that passes, or {indexed: [...]}.", examples=[5.1]
+    )
 
 
 class GlobalOutput(_RecipeModel):
@@ -446,6 +504,19 @@ class _NamedStep(_StepFields):
     )
 
 
+def _check_indexed_step(step: BaseModel) -> None:
+    """All indexed lists of one step share one length; such a step carries no id."""
+    data = step.model_dump(exclude_unset=True)
+    if not is_indexed_step(data):
+        return
+    try:
+        run_count(data)
+    except ValueError as error:
+        _refuse(str(error))
+    if "id" in step.model_fields_set:
+        _refuse("an indexed step becomes several steps and cannot carry an 'id'")
+
+
 class _OrdinaryStep(_NamedStep):
     """The arguments of pypts.step.step.Step's constructor, which every built step takes."""
 
@@ -453,7 +524,8 @@ class _OrdinaryStep(_NamedStep):
         default_factory=dict,
         description=(
             "The arguments passed to the step, by name. A value is written as itself; "
-            "a mapping with type 'global' reads a run variable instead."
+            "a mapping with type 'global' reads a run variable, with type 'local' a "
+            "parameter of the sequence; {indexed: [...]} runs the step once per value."
         ),
         examples=[{"channel": 1, "voltage": {"type": "global", "global_name": "v_set"}}],
     )
@@ -465,6 +537,11 @@ class _OrdinaryStep(_NamedStep):
         ),
         examples=[{"output": {"type": "range", "min": 4.9, "max": 5.1}}],
     )
+
+    @model_validator(mode="after")
+    def _indexed_lists_agree(self) -> Self:
+        _check_indexed_step(self)
+        return self
 
 
 class PythonModuleStepSchema(_OrdinaryStep):
@@ -603,7 +680,7 @@ class SequenceStepSchema(_StepFields):
     steptype: Literal["sequence"] = Field(
         description=(
             "Runs another sequence of this recipe as a group of steps; it shares "
-            "the run's globals."
+            "the run's globals and takes its parameters from `inputs`."
         )
     )
     sequence_name: str = Field(
@@ -611,7 +688,14 @@ class SequenceStepSchema(_StepFields):
         examples=["Calibrate"],
     )
     step_name: None = None
-    inputs: None = None
+    inputs: dict[Any, InputEntry] = Field(
+        default_factory=dict,
+        description=(
+            "The called sequence's parameters, by name - every one it declares, and "
+            "nothing else. {indexed: [...]} runs the sequence once per value."
+        ),
+        examples=[{"slot": {"indexed": [1, 2, 4]}, "mode": "fast"}],
+    )
     outputs: None = None
     id: None = None
 
@@ -619,6 +703,11 @@ class SequenceStepSchema(_StepFields):
     @classmethod
     def _refuse_key(cls, value: Any, info: ValidationInfo) -> NoReturn:
         _refuse(SEQUENCE_STEP_REFUSED_KEYS[str(info.field_name)])
+
+    @model_validator(mode="after")
+    def _indexed_lists_agree(self) -> Self:
+        _check_indexed_step(self)
+        return self
 
     @field_validator("sequence_name")
     @classmethod
@@ -630,104 +719,6 @@ class SequenceStepSchema(_StepFields):
         return name
 
 
-#: What an Indexed step refuses on itself, with the sentence the author reads.
-INDEXED_STEP_REFUSED_KEYS: dict[str, str] = {
-    "id": "an indexed step becomes several steps and cannot carry an 'id'",
-    "inputs": "'inputs' belongs on the 'template', not on the indexed step itself",
-    "outputs": "'outputs' belongs on the 'template', not on the indexed step itself",
-}
-
-
-class ParameterSet(_RecipeModel):
-    """One entry of an Indexed step's `parameter_sets`: what makes one case different."""
-
-    inputs: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Values merged into the template's inputs for this case.",
-        examples=[{"a": 1, "b": 2}],
-    )
-    expect: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Shorthand 'equals' checks merged into the template's outputs.",
-        examples=[{"sum": 3}],
-    )
-
-    @model_validator(mode="after")
-    def _says_something(self) -> Self:
-        if not self.inputs and not self.expect:
-            _refuse("a parameter set must carry at least one of inputs, expect")
-        return self
-
-
-class IndexedStepSchema(_StepFields):
-    """
-    One step written once and run once per parameter set (pypts.step.indexed_step).
-
-    The template is checked as the ordinary step it becomes; the parser expands
-    it after validation.
-    """
-
-    steptype: Literal["indexed"] = Field(
-        description="Writes one step once and runs it once per parameter set."
-    )
-    step_name: str = Field(
-        description=(
-            "The base name of the generated steps; each one adds its own parameters to it."
-        ),
-        examples=["Add"],
-    )
-    template: "AnyStepSchema" = Field(
-        description=(
-            "The step every case is built from: one ordinary step, carrying the "
-            "inputs and outputs the cases share."
-        ),
-        examples=[{"steptype": "PythonModule", "module": "my_tests.py", "method_name": "add"}],
-    )
-    parameter_sets: list[ParameterSet] = Field(
-        min_length=1,
-        description=(
-            "One entry per generated step; each carries 'inputs', 'expect', or both."
-        ),
-        examples=[[{"inputs": {"a": 1, "b": 2}, "expect": {"sum": 3}}]],
-    )
-    id: None = None
-    inputs: None = None
-    outputs: None = None
-
-    @field_validator(*INDEXED_STEP_REFUSED_KEYS, mode="before")
-    @classmethod
-    def _refuse_key(cls, value: Any, info: ValidationInfo) -> NoReturn:
-        _refuse(INDEXED_STEP_REFUSED_KEYS[str(info.field_name)])
-
-    @field_validator("template", mode="before")
-    @classmethod
-    def _template_is_named_after_the_step(cls, value: Any, info: ValidationInfo) -> Any:
-        """
-        A template need not carry a step_name: every generated step is named
-        after its own parameters. It is checked under the indexed step's name.
-        """
-        if not isinstance(value, dict) or value.get("steptype") in UNNAMED_STEP_TYPES:
-            return value
-        if value.get("step_name") is None:
-            value = dict(value)
-            value["step_name"] = info.data.get("step_name", "<the indexed step's>")
-        return value
-
-    @field_validator("template")
-    @classmethod
-    def _template_is_one_ordinary_step(cls, template: Any) -> Any:
-        if isinstance(template, SequenceStepSchema):
-            _refuse(
-                "a Sequence step cannot be the 'template': a sequence is a group "
-                "of steps and indexed parametrizes a single step"
-            )
-        if isinstance(template, IndexedStepSchema):
-            _refuse("an indexed step cannot be the 'template'")
-        if "id" in template.model_fields_set:
-            _refuse("the 'template' cannot carry an 'id': it becomes N steps")
-        return template
-
-
 #: Any one step, picked by its (lowercased) `steptype`.
 AnyStepSchema = Annotated[
     PythonModuleStepSchema
@@ -735,13 +726,9 @@ AnyStepSchema = Annotated[
     | UserWriteStepSchema
     | UserLoadingStepSchema
     | WaitStepSchema
-    | SequenceStepSchema
-    | IndexedStepSchema,
+    | SequenceStepSchema,
     Field(discriminator="steptype"),
 ]
-
-# The template's annotation names AnyStepSchema before it exists.
-IndexedStepSchema.model_rebuild()
 
 #: Each steptype's model, keyed as STEP_TYPE_REQUIRED is - for a tool that asks
 #: a steptype which keys it takes (the Recipe Creator's hints).
@@ -752,11 +739,28 @@ STEP_SCHEMAS: dict[str, type[BaseModel]] = {
     "userloading": UserLoadingStepSchema,
     "wait": WaitStepSchema,
     "sequence": SequenceStepSchema,
-    "indexed": IndexedStepSchema,
 }
 
 
 # -- sequence ----------------------------------------------------------------------
+
+
+def _parameter_name(name: str) -> str:
+    """One parameter name: a step reads it by that name, so it must name something."""
+    name = name.strip()
+    if not name:
+        _refuse("a parameter must be a name")
+    return name
+
+
+def _parameter_names(names: list[str]) -> list[str]:
+    """The parameters list: each name is one value the caller gives, so none comes twice."""
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            _refuse(f"parameters names '{name}' twice; each parameter is one value")
+        seen.add(name)
+    return names
 
 
 class SequenceSchema(_RecipeModel):
@@ -777,6 +781,17 @@ class SequenceSchema(_RecipeModel):
             "of its own: a path relative to the recipe's own folder, or an absolute one."
         ),
         examples=["fixture.png"],
+    )
+    parameters: Annotated[
+        list[Annotated[StrictStr, AfterValidator(_parameter_name)]],
+        AfterValidator(_parameter_names),
+    ] = Field(
+        default_factory=list,
+        description=(
+            "The values a Sequence step calling this sequence must give it through its "
+            "'inputs'. A step inside reads one with {type: local, local_name: <name>}."
+        ),
+        examples=[["slot", "mode"]],
     )
     # A sequence exists to run something; teardown_steps is an optional extra.
     steps: list[AnyStepSchema] = Field(
@@ -801,18 +816,14 @@ REMOVED_SEQUENCE_KEYS: dict[str, str] = {
         "'setup_steps' was removed. Steps that belonged in setup_steps go at "
         "the front of 'steps' instead."
     ),
-    "parameters": (
-        "'parameters' was removed. A sequence declares no call interface: a "
-        "Sequence step calls it and it shares the run's globals. Remove this key."
-    ),
     "outputs": (
         "'outputs' as a sequence-level key was removed (step-level 'outputs' "
         "mappings are still valid). Remove this key from the sequence header."
     ),
     "locals": (
-        "'locals' was removed. There is now one scope for the whole run: "
-        "'globals'. Declare variables there and read them from a step with "
-        "{type: global, global_name: <name>}."
+        "'locals' was removed. A value for the whole run is a global, declared under "
+        "'globals'; a value a caller passes in is a parameter, declared under "
+        "'parameters' and read with {type: local, local_name: <name>}."
     ),
 }
 
@@ -825,7 +836,8 @@ RENAMED_STEP_TYPES: dict[str, str] = {
     "userwritestep": "userwrite",
     "userloadingstep": "userloading",
     "sequencestep": "sequence",
-    "indexedstep": "indexed",
+    "indexedstep": "(gone: write {indexed: [...]} on the step's inputs and outputs instead)",
+    "indexed": "(gone: write {indexed: [...]} on the step's inputs and outputs instead)",
     "sshconnectstep": "(SSH is a device now: a pythonmodule step calls pyhal.get_device())",
     "sshclosestep": "(SSH is a device now: a pythonmodule step calls pyhal.get_device())",
 }

@@ -33,13 +33,12 @@ the other three are not wanted.
 | 6 | `UserRunMethodStep` | — | ❌ missing | **deprecated — to be dropped** |
 | 7 | `SSHConnectStep` | — | ❌ missing | **not a step type — moves into the framework** |
 | 8 | `SSHCloseStep` | — | ❌ missing | **not a step type — moves into the framework** |
-| 9 | `SequenceStep` | `Sequence` | ✅ **engine done (stage 1)** | dropped 2026-09-01, **reversed 2026-09-16** — §2.8 |
-| 10 | `IndexedStep` | `Indexed` | ✅ **done, reshaped** | replaced by load-time expansion — §2.9 |
+| 9 | `SequenceStep` | `Sequence` | ✅ **done** | dropped 2026-09-01, **reversed 2026-09-16** — §2.8 |
+| 10 | `IndexedStep` | indexed values (`{indexed: [...]}`) | ✅ **done, reshaped** | replaced by load-time expansion of inline lists — §2.9 |
 
 Decisions recorded 2026-09-01; `UserWrite` landed 2026-09-02, `UserLoading` 2026-09-15,
 `Sequence` (engine) 2026-09-17. Nothing left to port; three types will never appear in
-`STEP_TYPES` — plus `Indexed`, which is in the rules but never in the registry because it is
-gone before anything is built.
+`STEP_TYPES`.
 
 ---
 
@@ -319,7 +318,7 @@ protocol's value domain): `None`, `bool`, `int`, `float`, `str`, `bytes`, `list`
 with `str` keys; a tuple a driver returns reaches test code as a list, and a numpy value is
 refused with a `DriverError`. Details: `src/pyhal/src/pyhal/pyhal.md` → *The protocol*.
 
-### 2.8 `SequenceStep` → `Sequence` — reversed 2026-09-16, engine done (stage 1)
+### 2.8 `SequenceStep` → `Sequence` — reversed 2026-09-16, done
 
 Call another sequence of the same recipe as a group. **Dropped on 2026-09-01, brought back
 on 2026-09-16**: a recipe needs one executable sequence (`main_sequence`) and a way to group
@@ -332,17 +331,63 @@ This section is the design record and says how the engine does it. `sequence_ste
   description: optional         # else the called sequence's own description
   skip: false                   # optional
   continue_on_error: true       # optional
+  inputs: {slot: 2}             # the called sequence's parameters, if it declares any
 ```
 
-**The call.** Named after the sequence it calls, so a Sequence step **refuses** `step_name`
-(`recipe_schema.UNNAMED_STEP_TYPES` exempts it from the common requirement); it also refuses
-`inputs` (a called sequence shares the run's globals — §3.5), `outputs` (its verdict is its
-steps') and `id` (every call gets ids of its own). `sequence_step.REFUSED_KEYS` holds those
-sentences; `recipe_schema.SequenceStepSchema` refuses the keys with them.
+**The call.** Named after the sequence it calls, so a Sequence step **refuses** `step_name` in
+a recipe (`recipe_schema.UNNAMED_STEP_TYPES` exempts it from the common requirement); it also
+refuses `outputs` (its verdict is its steps') and `id` (every call gets ids of its own).
+`sequence_step.REFUSED_KEYS` holds those sentences; `recipe_schema.SequenceStepSchema` refuses
+the keys with them. `inputs` is accepted: the call's resolved values become the called
+sequence's **parameters** for as long as it runs (§3.5), read inside it with
+`{type: local, local_name: <name>}`. The constructor takes an optional `step_name`, which an
+indexed call's expansion sets (`AIO_Tests [slot=2]`); a call without one is named after the
+sequence.
 `is_sequence_step(step_data)` (the steptype against `SEQUENCE_STEPTYPE`, case-insensitive) is
-how the parser and `recipe/step_source.py` recognise a call mapping. An `Indexed` step whose `template` is a Sequence step is
-refused too: a sequence is a group, `Indexed` parametrizes one step, and the two do not mix.
-An `Indexed` step *inside* a called sequence is expanded as usual.
+how the parser and `recipe/step_source.py` recognise a call mapping. Indexed values (§2.9)
+*inside* a called sequence are expanded as anywhere else.
+
+**Parameters (2026-12-15).** A sequence document may declare `parameters: [slot, mode]` —
+names only, no defaults (`recipe_schema.SequenceSchema`: each a non-empty name, none twice).
+A Sequence step calling it supplies every one of them in its `inputs`, each a literal, a
+`global`, a `local` (a parameter of the *calling* sequence) or `{indexed: [...]}`:
+
+```yaml
+- steptype: Sequence
+  sequence_name: Parity
+  inputs:
+    number: {indexed: [2, 4, 6]}
+---
+sequence_name: Parity
+parameters: [number]
+steps:
+  - steptype: PythonModule
+    step_name: Is it even
+    module: ../common/example_tests.py
+    method_name: is_even
+    inputs:
+      number: {type: local, local_name: number}
+    outputs:
+      even: {type: passfail}
+```
+
+Refused at load (`RecipeError`, with the sequence and the position):
+a declared parameter the call does not supply, and a supplied name the called sequence does
+not declare (`recipe_parser._called_sequence()`); a `local` input naming a parameter its own
+sequence does not declare — a typo otherwise found only at run time
+(`recipe_parser._check_locals()`). At run time `SequenceStep._step()` wraps the called
+sequence in `Runtime.with_parameters()` with the call's resolved inputs, and a `local` input
+reads the innermost values through `Runtime.get_parameter()`. Parameters are read-only (§3.5).
+A sequence with parameters started on its own (no call supplied them) still runs; a step
+reading a parameter then ends in ERROR, with the reason `get_parameter()` gives. A call whose
+own `inputs` cannot be resolved (such a `local`, or a `global` no step set) is ERROR with that
+reason, `skip: true` or not; `SequenceStep.process_inputs()` first settles every row inside it
+SKIP through `_skip_contents()` — nothing runs, teardown included, as for a group the run never
+reaches. `child_results` is reset at the start of every run of a call.
+
+**Indexed calls.** `{indexed: [...]}` on a call's `inputs` makes one call per value, each a
+group row named after its values — `Parity [number=2]`, `Parity [number=4]`, … — built by
+the same expansion as any indexed step (§2.9), base name the `sequence_name`.
 
 **Built at load, a fresh copy per call.** `recipe_parser._build_steps()` gives every Sequence
 step its own `Sequence`, built from the called document exactly as any sequence is — new
@@ -353,7 +398,7 @@ reaching itself directly or indirectly (`Main -> PowerCycle -> Settle -> PowerCy
 one sequence many times one after another is not recursion. There is no `repeat` key.
 
 **At run time it is an ordinary step.** `SequenceStep` sets `contains_steps = True` and
-replaces three things (§4): `_step()` runs its copy through `run_sequence()`, `_verdict()`
+replaces three things (§4) and wraps `process_inputs()` (above): `_step()` runs its copy through `run_sequence()`, `_verdict()`
 returns the worst of everything it ran (`StepResult.evaluate_multiple_step_results()`: the
 highest `ResultType`, SKIP for an empty list) — teardown included, the rule a sequence already
 aggregates by — and names each failing step inside for the FAIL reason, and
@@ -379,57 +424,58 @@ by `entering()`, which `run_sequence()` wraps itself in — the run's first sequ
 and starts the path; `in_teardown`; and `halt_reason`. `StepExecuted.group_path` carries the
 path (`Main/PowerCycle`) for the Report.
 
-**Stage 1 is transitional.** Every sequence document is still built, each as the root of its
-own tree, so any sequence can still be started. Done since: the step table indents group rows
-and the verificator checks `Sequence` steps. Still open (roadmap): only-main-runs, the "never
-called from main" warning, the report's `group_path` column, and the Creator's add-step form,
-which offers `Sequence` but writes a `step_name` the parser refuses (`rc_model._default_step`).
+**Every sequence is startable.** Every sequence document is built, each as the root of its own
+tree, so any sequence can be started, not only main (decided 2026-12-15). Done since: the step table indents group rows and the verificator checks
+`Sequence` steps. Still open (roadmap): the report's `group_path` column, and the Creator's
+add-step form, which offers `Sequence` but writes a `step_name` the parser refuses
+(`rc_model._default_step`) and offers neither `parameters`, a call's `inputs` nor indexed
+values.
 
-### 2.9 `IndexedStep` → `Indexed` — done, in a different shape
+### 2.9 `IndexedStep` → indexed values — done, in a different shape
 
 The requirement was kept, the mechanism replaced: **run the same step N times with
 different parameters**, and parameterize the *expected result* with them.
 
-`indexed_step.py`. `steptype: Indexed` is the only steptype that **never reaches the
-registry and never runs** — the parser expands it into one ordinary step mapping per
-parameter set, and everything downstream deals with plain steps:
+`indexed_step.py`. There is no indexed steptype: on any step, an `inputs` value, an
+`equals` output's expected value and a `range` bound may be written as a list to run
+through. The parser expands such a step **at load** into one ordinary step mapping per
+position, and everything downstream deals with plain steps:
 
 ```yaml
-- steptype: Indexed
+- steptype: PythonModule
   step_name: Add numbers
-  template:
-    steptype: PythonModule
-    module: example_tests.py
-    method_name: add
-  parameter_sets:
-    - inputs: {a: 1, b: 1}
-      expect: {sum: 2}
-    - inputs: {a: 2, b: 3}
-      expect: {sum: 5}
+  module: example_tests.py
+  method_name: add
+  inputs:
+    a: {indexed: [2, 2, 4]}
+    b: {indexed: [4, 6, 6]}
+  outputs:
+    sum: {type: equals, indexed: [6, 8, 10]}    # `indexed` in place of `value`
+    # a range bound may be indexed too, either or both (on a function that returns v):
+    #   v: {type: range, min: {indexed: [1, 2, 3]}, max: 5}
 ```
 
-- **Row-wise sets, not the old column-wise `indexed: true` lists.** One set is one
-  coherent case, so the old "iterate to the length of the shortest list, silently
-  truncating" cannot happen.
-- `inputs` are direct values; `expect` are `equals` checks. Terse on purpose — a set is a
-  test case and should read like a table row. Anything needing `range`, `passfail`
-  or `global` goes on the `template`, which takes the full mapping vocabulary;
-  set entries are merged over it, key by key.
-- Generated steps are named after their parameters — `Add numbers [a=2, b=3]` — so a
-  failed row explains itself without opening the recipe. A set with no `inputs` falls back
-  to `Add numbers 1/10`. The base name is the wrapper's `step_name`, else the template's.
+- **One length, no combinations, no truncation.** Run i takes the i-th value of every list
+  on the step, so every list on one step has the same length and none is empty — refused at
+  load otherwise. The old engine's `indexed: true` lists iterated to the length of the
+  shortest list, silently dropping the rest; that cannot happen.
+- **Plain literals.** An indexed input or range bound holds values, not mappings
+  (`_indexed_entry()`; an `equals` output's `indexed` list does not check its items), and a
+  `global` or a `local` cannot be indexed: the list must be known when the recipe loads.
+- **Per-position expectations** replace the `expect` entries of the first reshaping
+  (below): `{type: equals, indexed: [...]}` and an indexed `range` bound judge each row
+  against its own value. A check that is the same on every row stays an ordinary output.
+- Generated steps are named after their indexed **inputs** — `Add numbers [a=2, b=4]` — so a
+  failed row explains itself without opening the recipe. A step that indexes only its
+  outputs falls back to the position, `Add numbers 1/3`. The base name is the `step_name`;
+  for a Sequence call (§2.8), its `sequence_name`.
 - Each generated step gets **its own UUID**, so the step table pre-fills with N rows, the
   CSV gets N rows, and **no new message type was needed** — nothing in the message layer,
-  the Sequencer or either frontend knows the steptype exists.
-- Refused, rather than silently ignored: `id`, `inputs` and `outputs` on the
-  `Indexed` step itself (they would apply to nothing, or to N steps at once), an `Indexed`
-  step as its own `template`, a `template` carrying an `id`, an empty `parameter_sets`, a
-  set with neither `inputs` nor `expect`, and an unknown key in a set.
-- The wrapper's `description`, `image_path`, `graph`, `skip` and `continue_on_error` go on
-  every generated step, unless the `template` states its own (`indexed_step._build_one()`) —
-  so `skip: true` on the wrapper skips every generated step unless the template sets `skip`.
-- `is_indexed_step(step_data)` recognises the mapping (against `INDEXED_STEPTYPE`);
-  `TEMPLATE_KEY` and `SETS_KEY` name its two keys.
+  the Sequencer or either frontend knows an indexed step exists. An indexed step therefore
+  **may not carry `id`** (refused at load).
+- Every other field — `description`, `image_path`, `graph`, `skip`, `continue_on_error` — is
+  copied to every generated step (`indexed_step._build_one()` copies the whole mapping and
+  replaces only the indexed values).
 
 **The cost, and it is the real one:** N is fixed when the recipe loads. "Run once per
 device the previous step found" is not expressible and would need a runtime construct.
@@ -438,16 +484,19 @@ iterations) — each generated step now stands on its own, and the sequence verd
 aggregates them like any other steps. F25 (the wrapper's `outputs` discarded) cannot
 recur, because there is no wrapper.
 
-Where the rules live: `STEP_TYPE_REQUIRED["indexed"]` in `recipe/recipe_schema.py`,
-listed in `EXPANDED_STEP_TYPES` so the registry-vs-rules pinning test knows it is
-parse-time only; the shape checks in `recipe_schema.IndexedStepSchema` (with
-`ParameterSet`) — the one holder of those rules — which also validates the
-`template` as the step it will become; the expansion itself in
-`recipe_parser._expand_indexed_steps()`, called first thing inside
-`recipe_parser._build_steps()`, so steps inside called sequences expand too.
-`expand_indexed_step()` keeps one guard of its own for a caller that skipped
-validation: no `template` mapping or no parameter set raises `ValueError`
-rather than silently expanding to nothing.
+Where the rules live: `recipe/recipe_schema.py` — `_input_entry()` accepts
+`{indexed: [...]}` among the inputs and `_indexed_entry()` checks its shape (a non-empty list
+of non-mapping values, nothing beside it); `EqualsOutput` takes `indexed` in place of
+`value`; `RangeBound` lets either bound be indexed; `_check_indexed_step()` (run by every
+step schema that takes `inputs`, `SequenceStepSchema` included) refuses unequal lengths and an
+`id`. The expansion: `indexed_step.expand_indexed_step()`, called by
+`recipe_parser._expand_indexed_steps()` first thing inside `recipe_parser._build_steps()`, so
+steps inside called sequences expand too. `run_count()` keeps the length guard of its own
+(`ValueError`) for a caller that skipped validation.
+
+The first reshaping (an `Indexed` step type with a `template` and row-wise parameter sets)
+was removed on 2026-12-15 in favour of these inline lists; `RENAMED_STEP_TYPES` answers
+`indexed` and `indexedstep` with the new spelling.
 
 ---
 
@@ -581,8 +630,8 @@ and `RunFinished` carries the real aggregate — `ERROR` or `FAIL`. Borrowing th
 leave the operator unable to tell "I pressed Stop" from "a critical step failed".
 `test_a_step_that_halts_the_run_reports_error_not_stop` pins it.
 
-On an `Indexed` step the flag goes on the **wrapper**, where it carries to every generated
-row exactly as `skip` does - unless the template sets it (`indexed_step._build_one()`).
+On an indexed step (§2.9) the flag is copied to every generated row, exactly as `skip` is
+(`indexed_step._build_one()`).
 
 **Counting verdicts.** `VERDICT_WORDS` maps each `ResultType` to the word a summary counts it
 under, in reading order; `count_verdicts()` counts a list of results (a result never set
@@ -616,18 +665,18 @@ a rename.
 ### 3.3 Dropped with their types
 
 - **`method` input type** — went with `UserRunMethodStep` (§2.6).
-- **`indexed: true`** — the old per-input flag is gone; `parameter_sets` replaced it (§2.9).
+- **`indexed: true`** — the old per-input flag is gone; an indexed value,
+  `{indexed: [...]}`, replaced it (§2.9).
 - **`__result` and the `passthrough` output type** — the structural types' aggregate
-  output, propagated as the step's own verdict. Gone: `Indexed` no longer aggregates
+  output, propagated as the step's own verdict. Gone: an indexed step no longer aggregates
   anything, and the returned `Sequence` step takes its verdict from `_verdict()`, not
   from an output. `pass` took its place in the vocabulary — same idea of an output that is
   not a measurement, without the propagation (§3.4).
 
 ### 3.4 `inputs` and `outputs` — done
 
-The two mappings a step may carry — except `Wait` (§2.1), `Sequence` (§2.8) and
-`Indexed` (§2.9, which puts them on its `template`), which refuse them with a
-reason each. They were `input_mapping` and
+The two mappings a step may carry — except `Wait` (§2.1), which refuses them with a reason
+each. A Sequence call (§2.8) takes `inputs` only: the called sequence's parameters. They were `input_mapping` and
 `output_mapping`; the names are now **`inputs` and `outputs`** (2026-09-02), because the
 `_mapping` suffix named the implementation and the shorter word names the thing.
 
@@ -636,7 +685,9 @@ reason each. They were `input_mapping` and
 ```yaml
 inputs:
   a: 2                                  # a literal - the common case
-  b: {type: global, global_name: port}  # the only other place a value comes from
+  b: {type: global, global_name: port}  # a run variable
+  c: {type: local, local_name: slot}    # a parameter of the sequence (§3.5)
+  d: {indexed: [1, 2, 3]}               # one run per value (§2.9)
 outputs:
   sum: {type: equals, value: 5}
 ```
@@ -644,9 +695,10 @@ outputs:
 **There is no `direct` type and no `value` key on an input** (dropped 2026-09-02, with
 the rest of the second spellings): `{value: 2}` and `{type: direct, value: 2}` said what
 `a: 2` says, and one way is enough. So an input entry is a literal or a mapping, and a
-mapping can only be `global` — which is why it must name its type: there is no default
-left to fall back to. `value` is still an `equals` entry's key on the **outputs** side;
-that is a different thing and it stays.
+mapping can only be `global`, `local` (a parameter of the sequence, §3.5) or `{indexed: [...]}`
+(§2.9, the one mapping without a `type`) — which is why a configuration mapping must name its
+type: there is no default left to fall back to. `value` is still an `equals` entry's key on the **outputs** side
+(or `indexed` in its place, §2.9); that is a different thing and it stays.
 
 The `outputs` vocabulary is `passfail`, `equals`, `range` (they judge), `pass` (record
 this value, it is not a measurement) and `global` (store it). The verdict is `PASS` when
@@ -662,7 +714,7 @@ check.
 
 Two consequences worth knowing:
 
-- **`Indexed` generates the short form.** `_build_one()` writes `inputs: {a: 1}`
+- **An indexed step generates the short form.** `_build_one()` writes `inputs: {a: 1}`
   rather than a configuration mapping, so a generated step's YAML fragment in the hover
   panel reads exactly like a hand-written one.
 - **A mapping is always a configuration**, so an argument whose value is genuinely a dict
@@ -671,9 +723,8 @@ Two consequences worth knowing:
   discovered.
 
 **Checked when the recipe loads** (§3.5's removal is why): every `inputs`/`outputs`
-entry names a `type` the engine knows, and carries the keys that type needs. A typo -
-or the dropped `local` - is a `RecipeError` naming the step and the entry, instead of
-a run that dies at step nine. The vocabulary is `recipe_schema.INPUT_TYPES` /
+entry names a `type` the engine knows, and carries the keys that type needs. A typo is a
+`RecipeError` naming the step and the entry, instead of a run that dies at step nine. The vocabulary is `recipe_schema.INPUT_TYPES` /
 `recipe_schema.OUTPUT_TYPES`.
 
 **What is still not checked when a recipe loads:** that the argument names match the
@@ -682,21 +733,32 @@ a `StepResult(ERROR)` on the bench, with tests in `test_step.py` pinning that; m
 to load time is a roadmap TODO. (A wrong `method_name` is a load-time WARNING —
 `check_python_modules()`, §2.2 — and a run-time ERROR.)
 
-### 3.5 One variable scope — done
+### 3.5 One writable scope, read-only parameters — done
 
-**`globals` is the only scope, and it lasts the whole run.** The per-sequence `locals`
-frame was dropped (2026-09-02) along with the `local` input and output types, the
-`locals:` sequence key, and `Runtime`'s `local_stack` / `push_locals` / `pop_locals` /
-`get_local` / `set_local`.
+**`globals` is the only writable scope, and it lasts the whole run.** The per-sequence
+`locals` frame was dropped (2026-09-02) along with the `local` output type, the `locals:`
+sequence key, and `Runtime`'s `local_stack` / `push_locals` / `pop_locals` / `get_local` /
+`set_local`.
+
+**Parameters are the read-only exception (2026-12-15).** A sequence declares `parameters:`
+(names, no defaults); the Sequence call that runs it supplies them through `inputs` (§2.8).
+`Sequence` `inputs` are resolved in the caller, then pushed as a dict on
+`Runtime.parameter_stack` by `with_parameters()` for exactly as long as the called sequence
+runs. A step reads the innermost value with `{type: local, local_name: <name>}` (an `inputs`
+entry; `Runtime.get_parameter()`). Nothing writes it: there is no `local` output type. A
+sequence with parameters started on its own still runs; a step reading a parameter with no
+value ends in ERROR.
 
 The reason it went: a local was **global in reach and merely shorter-lived**. Every step
 in the running sequence could read and write it exactly as it could a global; all the
 scope bought was that the value vanished when the sequence ended. That is a distinction a
 recipe author had to think about on every stored value, for no protection — two names for
 one idea. A called sequence (§2.8) shares the same globals; it does not bring a frame back.
+Its parameters are not a frame either: they cannot be written.
 
-What is left is deliberately two things and not three: **`globals` for anything that
-outlives a step**, and a step's own **`inputs`/`outputs`** for everything else. A step
+What a step can write is deliberately two things and not three: **`globals` for anything
+that outlives a step**, and a step's own **`inputs`/`outputs`** for everything else; a
+sequence's parameters are read, never written. A step
 that wants a value from an earlier one names a global; a step that only needs a value for
 itself takes it as an input.
 
@@ -761,8 +823,7 @@ types, which put it on their request.
 - **A missing file is never an error** — not at load, not when a prompt asks. The parser
   logs a WARNING and adds one sentence to `Recipe.load_notices`; the GUI shows "No image
   available". Before 2026-10-12 a prompting step with a missing picture ended ERROR.
-- **Indexed:** the wrapper's goes on every generated step unless the template names its
-  own (§2.9).
+- **Indexed:** an indexed step's `image_path` is copied to every generated step (§2.9).
 
 ### 3.9 `graph` — a live stream on every step
 
@@ -771,8 +832,8 @@ Every step type takes `graph`, the name of a live data stream, a common argument
 **name**, kept exactly as the recipe wrote it: unlike `image_path` it is not resolved against
 the recipe's folder. The step layer does nothing with it; it travels to the frontend as
 `StepSummary.graph` (`recipe.Sequence.summary_rows()`), and the GUI draws the stream while
-the step runs (`hmi/gui/gui.md` §18). Indexed: the wrapper's goes on every
-generated step unless the template names its own, like `image_path`. A sequence document has
+the step runs (`hmi/gui/gui.md` §18). Indexed: an indexed step's `graph` is copied to
+every generated step, like `image_path`. A sequence document has
 no `graph`.
 
 ---
@@ -781,7 +842,8 @@ no `graph`.
 
 1. The class in `step/<name>_step.py`: subclass `Step`, override `_step()` and nothing else —
    except a type that contains other steps (`contains_steps = True`), which also replaces
-   `_verdict()` and `_skip_contents()` and fills `child_results` (§2.8).
+   `_verdict()` and `_skip_contents()`, fills `child_results` and settles its contents when
+   its own inputs cannot be resolved (§2.8).
    A type that has to ask the operator something calls `runtime.ask(request)` from inside
    `_step()` — never a queue, never `PendingRequests` directly (§2.3) — and reaches for
    `operator_prompt.ask_or_raise()` and `resolve_image_path()` rather than repeating them

@@ -152,7 +152,8 @@ steps:
     outputs:
       voltage: {type: range, min: '11', max: '13'}</code></pre>
   <table>
-    <tr><td>Step types</td><td><code>PythonModule</code> <code>UserInteraction</code> <code>UserWrite</code> <code>UserLoading</code> <code>Wait</code> <code>Sequence</code> <code>Indexed</code></td></tr>
+    <tr><td>Step types</td><td><code>PythonModule</code> <code>UserInteraction</code> <code>UserWrite</code> <code>UserLoading</code> <code>Wait</code> <code>Sequence</code></td></tr>
+    <tr><td>Run a step per value</td><td><code>a: {indexed: [1, 2, 3]}</code> on any input (also <code>equals</code> / <code>range</code> outputs)</td></tr>
     <tr><td>Outputs</td><td><code>equals</code> <code>range</code> <code>passfail</code> judge; <code>pass</code> records; <code>global</code> stores</td></tr>
     <tr><td>Use a global</td><td><code>{type: global, global_name: target_voltage}</code></td></tr>
     <tr><td>No YAML by hand</td><td>Recipe Creator / Recipe Editor</td></tr>

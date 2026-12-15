@@ -90,8 +90,8 @@ src/pypts/
                  hal_link.py connects to (or starts) the HAL server at startup and closes it
   sequencer/     event loop; run_sequence() starts execute_sequence() on a worker thread
   recipe/        recipe data layer: parser, schema (Pydantic models), validation
-  step/          step types (PythonModule, UserInteraction, UserWrite, UserLoading, Wait, Sequence,
-                 Indexed — expanded at load time), Runtime seams, step.run_sequence()
+  step/          step types (PythonModule, UserInteraction, UserWrite, UserLoading, Wait, Sequence;
+                 indexed values expanded at load time), Runtime seams, step.run_sequence()
   report/        CSV (incremental) + HTML, named <board id>_<start time>, one folder per run
   hmi/           hmi_client.py (protocol half every frontend shares), cli/, gui/ (PySide6)
   api/           Pts (headless engine driven from code), open_gui(), headless mode

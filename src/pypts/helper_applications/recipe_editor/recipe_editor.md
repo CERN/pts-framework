@@ -107,7 +107,7 @@ worked. File → New starts from a recipe with one Wait step, so it loads from t
 ## Selection
 
 - **A row click** (`StepTableContent.row_clicked`, the click panel switched off) selects the
-  authored step the row comes from: an expanded Indexed row its Indexed step, a call row its
+  authored step the row comes from: a row generated from an indexed step (an `{indexed: [...]}` input) that step, a call row its
   Sequence step, a row inside a called sequence that sequence's step. The row is highlighted
   as pypts highlights a clicked row, the step's lines are tinted in the YAML
   (`YamlEditor.set_step_lines`) with the cursor put on its first line, and the form shows it.
@@ -176,14 +176,12 @@ selected, and `field_kind()` picks each field's widget from its annotation:
 | `bool` | checkbox |
 | `str`, `str \| None` | text field; emptied, an optional key is removed (`DELETE`) |
 | `main_sequence` (header) | a sequence chooser — a dropdown of the recipe's sequence names; the blank entry removes the key |
-| `Any` | value field — the text read as YAML (`2` a number, `[A, B]` a list) |
+| `Any`, `list \| None` (an equals output's `indexed`) | value field — the text read as YAML (`2` a number, `[A, B]` a list) |
 | typed `None` (a refused key), a `Literal` tag, `SequenceSchema.steps` / `teardown_steps` | not shown |
-| `inputs` | rows: name · value / global · value or global_name |
+| `inputs` | rows: name · kind (`value`, `global`, `local`, `indexed`) · the value, the `global_name`, the `local_name`, or the list of an `{indexed: [...]}` entry |
 | `outputs` | rows: name · type (`output_types_for(steptype)` — a type the steptype refuses is left out, but one the recipe already names stays shown) · that type's own fields |
-| Indexed `template` | the same form, nested, for the template's type; a small YAML box when that type is unknown or is itself Indexed |
-| Indexed `parameter_sets` | a table: the template's inputs and outputs (and any key a set uses) as columns |
 | `dict` (header `globals`) | name · initial value rows |
-| `list` of names (`report_metadata`) | one comma-separated field |
+| `list` of names (`report_metadata`, a sequence's `parameters`) | one comma-separated field |
 | anything else | a small YAML box — `test_recipe_editor_form.py` fails if a recipe model's field ever lands here |
 
 The heading is `STEP_TYPE_NAMES[...]` and the `steptype` tag's description. Required fields
@@ -194,8 +192,7 @@ the schema description; the placeholder is the first example. A problem whose
 `editor_stylesheet()`) with the message beneath.
 
 **Rebuild or refill.** The form is rebuilt only when its *shape* changes — another step, the
-type, the inputs' and outputs' names and kinds, the parameter sets' keys, the template's
-shape (`_step_shape()`); otherwise every field is refilled from the model, and a field is only
+type, the inputs' and outputs' names and kinds (`_step_shape()`); otherwise every field is refilled from the model, and a field is only
 rewritten when the model's text differs. The inputs and outputs rows (`_set_if_changed()`) and
 the YAML box also skip a field that has the focus; a plain text field and the `globals` rows do
 not (they commit on `editingFinished`). Replaced content is
@@ -214,10 +211,11 @@ open or save are logged.
 ## Tests
 
 - `test_recipe_editor_form.py` — `field_kind()` for every field of every recipe model;
-  descriptions as tooltips; values, checkboxes, outputs, inputs, template, parameter sets,
-  header; one undo entry per edit; a refill keeps the editor; a problem outlines its field.
+  descriptions as tooltips; values, checkboxes, outputs, inputs (the four kinds round-trip through `input_kind()`,
+  `input_text()`, `input_entry()`; editing one input leaves an `{indexed: ...}` or `{type: local}`
+  entry as it was), header; one undo entry per edit; a refill keeps the editor; a problem outlines its field.
 - `test_recipe_editor_window.py` — `step_sources_from_text` equals the file version; every
-  showcase row maps to an authored step; Indexed and call rows; the cursor direction; the table
+  showcase row maps to an authored step; indexed and call rows; the cursor direction; the table
   equals `to_summary()`; click → selection, tint, form; grayed rows for unreadable and refused
   text; the empty start; New; folding kept across edits; add, move, duplicate, delete; the
   Sequence chooser; five edits that commit inside their own signal, each in a subprocess.

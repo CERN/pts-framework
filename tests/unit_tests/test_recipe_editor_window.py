@@ -40,15 +40,12 @@ steps:
     wait_time: 2
   - steptype: Sequence
     sequence_name: Inner
-  - steptype: Indexed
+  - steptype: PythonModule
     step_name: Add
-    template:
-      steptype: PythonModule
-      module: m.py
-      method_name: add
-    parameter_sets:
-      - inputs: {a: 1}
-      - inputs: {a: 2}
+    module: m.py
+    method_name: add
+    inputs:
+      a: {indexed: [1, 2]}
 ---
 sequence_name: Inner
 steps:
@@ -140,6 +137,7 @@ def test_expanded_indexed_rows_map_to_their_indexed_step():
     assert len(refs) == 5
     assert refs[3] == refs[4]
     assert refs[3].step_index == 2
+    assert refs[3].first_line == _RECIPE.split("\n").index("  - steptype: PythonModule")
 
 
 def test_a_call_row_maps_to_the_sequence_step_and_its_rows_to_the_called_steps():
@@ -183,7 +181,7 @@ def test_the_table_is_the_recipes_own_summary(window):
 
 def test_a_row_click_selects_its_step_tints_its_lines_and_fills_the_form(window):
     _load(window)
-    window.step_table._clicked_cell(3, 0)  # a generated Indexed row
+    window.step_table._clicked_cell(3, 0)  # a generated row of the indexed step
     assert window._selected is not None
     assert window._selected.step_index == 2
     assert window.form.current_ref() == window._selected

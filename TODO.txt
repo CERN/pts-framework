@@ -6,7 +6,9 @@ todo:
 - How to properly merge and deploy it?
 - Integrate the instrument pool drivers
 - Add graph and media support to the HTML report
-- Add indexed sequence steps
+- [x] Add indexed sequence steps — done 2026-12-15: indexed values on any step + sequence parameters; see status §1.115
+- Recipe Creator: offer `parameters`, call `inputs` and indexed values in the add-step form (status 1.115)
+- Convert resources/recipes/Old_architecture_recipes/rtm_recipe.yml to the new format: SSHConnectStep and SerialNumberStep, input_mapping/output_mapping -> inputs/outputs, `type: direct` -> literals, `indexed: true` -> {indexed: [...]}, locals -> parameters
 
 From the implementation status doc (moved 2026-12-14; numbers are its sections):
 
