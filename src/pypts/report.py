@@ -228,9 +228,11 @@ def report_listener(
     """
     timestamp = datetime.now().strftime('%Y-%m-%d_%Hh%M')
     report_name = f"report_{timestamp}"
+    run_output_dir = Path(output_dir) / report_name
+    run_output_dir.mkdir(parents=True, exist_ok=True)
     image_dir_name = f"{report_name}_img"
     report_manager = Report(
-        output_dir=output_dir,
+        output_dir=run_output_dir,
         timestamp=timestamp,
         overwrite=overwrite,
         image_dir_name=image_dir_name,
@@ -269,6 +271,25 @@ def report_listener(
             if safe_serial:
                 report_name = f"report_ID_{safe_serial}_{timestamp}"
                 report_manager.image_dir_name = f"{report_name}_img"
+
+                serial_run_output_dir = run_output_dir.parent / report_name
+                if serial_run_output_dir != run_output_dir:
+                    if serial_run_output_dir.exists():
+                        for source in run_output_dir.iterdir():
+                            destination = serial_run_output_dir / source.name
+                            if source.is_dir():
+                                shutil.copytree(source, destination, dirs_exist_ok=True)
+                            else:
+                                shutil.copy2(source, destination)
+                        shutil.rmtree(run_output_dir)
+                    else:
+                        run_output_dir.rename(serial_run_output_dir)
+                    report_manager.output_dir = serial_run_output_dir
+
+                    old_image_dir = report_manager.output_dir / f"report_{timestamp}_img"
+                    new_image_dir = report_manager.output_dir / report_manager.image_dir_name
+                    if old_image_dir.exists() and old_image_dir != new_image_dir:
+                        old_image_dir.rename(new_image_dir)
 
         default_csv_path = report_manager.output_dir / f'report_{timestamp}.csv'
         csv_report_path = report_manager.output_dir / f'{report_name}.csv'
