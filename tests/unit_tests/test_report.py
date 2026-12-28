@@ -414,11 +414,13 @@ class TestReportListener:
         t.join(timeout=10)
         assert not t.is_alive(), "report_listener did not exit"
 
-        csv_files = list(tmp_path.glob("report_*.csv"))
+        csv_files = list(tmp_path.rglob("report_*.csv"))
         assert len(csv_files) == 1
         with open(csv_files[0], 'r') as f:
             rows = list(csv.DictReader(f))
         assert len(rows) == 3
+        assert csv_files[0].parent.name.startswith("report_")
+        assert csv_files[0].parent.parent == tmp_path
 
     def test_ignores_unexpected_items(self, tmp_path):
         """Verify that non-StepResult items in the queue are ignored."""
@@ -437,7 +439,7 @@ class TestReportListener:
         t.join(timeout=10)
         assert not t.is_alive()
 
-        csv_files = list(tmp_path.glob("report_*.csv"))
+        csv_files = list(tmp_path.rglob("report_*.csv"))
         assert len(csv_files) == 1
         with open(csv_files[0], 'r') as f:
             rows = list(csv.DictReader(f))
@@ -465,5 +467,6 @@ class TestReportListener:
         t.join(timeout=10)
         assert not t.is_alive()
 
-        csv_files = list(tmp_path.glob("report_ID_SN-REAL-42_*.csv"))
+        csv_files = list(tmp_path.rglob("report_ID_SN-REAL-42_*.csv"))
         assert len(csv_files) == 1
+        assert csv_files[0].parent.name.startswith("report_ID_SN-REAL-42_")
